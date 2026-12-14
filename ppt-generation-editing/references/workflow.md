@@ -1,0 +1,124 @@
+# 学术 PPT 生成与编辑详细工作流（references）
+
+本文件是 `SKILL.md` 第 4 节的展开：给出页面生成、内容编辑、图表插入、版本迭代的可执行规则与模板。运行时一律以 `/input` 实际材料为准；本文件提供**默认规则**。
+
+---
+
+## A. 页面生成规则（一页一主张）
+
+### A.1 页角色与主张
+
+| role | 职责 | claim 是否必需 |
+|---|---|---|
+| title | 标题/作者/单位/场合 | 否 |
+| problem | 研究问题与动机 | 是 |
+| method | 方法框架与关键步骤 | 是 |
+| result | 每个主结论一页 | 是 |
+| limitation | 限制与适用条件 | 是 |
+| conclusion | 总结与 takeaway | 是 |
+| section/agenda/backup | 分节/目录/附录 | 否 |
+
+硬性规则：内容页（problem/method/result/limitation/conclusion）**必须**有且仅有一句 claim；脚本 `validate` 对「内容页缺 claim」直接判失败。
+
+### A.2 信息密度上限
+
+- 单页 ≤6 要点、标题 ≤60 字、要点 ≤96 字；超限拆分页面或改短语，不缩字号硬塞。
+
+### A.3 术语符号一致性
+
+- 方法名/指标/缩写与论文一致；缩写首次出现给全称；数值/单位逐字照抄（不取整、不换单位）。
+
+---
+
+## B. 内容编辑规则
+
+### B.1 编辑操作类型
+
+| 操作 | 含义 | 记录 |
+|---|---|---|
+| set | 改 title/claim/speaker_note | from→to→reason |
+| replace_text | 页面文本子串替换 | from→to→hits→reason |
+| append_bullet | 追加要点 | from=null→to→reason |
+| remove_bullet | 删除要点 | from→to=null→reason |
+| set_figure | 替换图表 path/caption/source_ref | from→to→reason |
+| reorder | 重排页序（1..N 的排列） | from→to→reason |
+
+### B.2 压缩/扩写/换受众/换语言
+
+- **压缩**：删从句/修饰，保留数字/单位/方法名/结论表述。
+- **扩写**：只补论文里有的细节，来源写进 `evidence`，不引入新事实。
+- **换受众**：改术语粒度与信息量，结论不变（导师突出方法与边界、同行多细节、普通听众少术语）。
+- **换语言**：术语符号与论文对齐，数值单位不随翻译改变。
+
+### B.3 编辑纪律（防改坏全册）
+
+- 只改当前页/当前字段，不直接改母版；编辑后重新打开校验全册未变。
+- 每次编辑写 `change_log`，生成新版本 `deck.vNNN.json`，历史版本保留。
+
+---
+
+## C. 图表插入与核对
+
+| 情况 | 处置 |
+|---|---|
+| 有数据表/可复现数据 | 可重绘，`changes` 记录数据来源 |
+| 仅位图/示意图/照片 | 只标「原图引用」，不重绘、不猜测数据 |
+| 图缺失/无法提取 | 标 `uncertainty`，不放占位图、不凭空生成 |
+
+每张图：`{path, caption(照抄图注), source_ref(图/表编号+页码)}`；页面引用编号必须在论文里真实存在，图注与正文引用一致。
+
+---
+
+## D. 版本迭代与回退
+
+1. 版本命名：`deck.json`（当前）、`deck.v1.json`、`deck.v2.json`…（历史）。
+2. `change_log.json` 逐条记录 op/slide/field/from/to/reason，形成逐页 diff。
+3. **回退**：从历史版本重放，或按 change_log 逆向撤销；回退后重生成 pptx 并重渲染。
+4. 交付版明确标注；历史版本不删，保证可回到任意版本。
+
+---
+
+## E. deck.json 与 edits.json 结构（脚本输入）
+
+### E.1 deck.json
+
+```json
+{
+  "case_id": "…",
+  "slides": [
+    {
+      "index": 1,
+      "role": "title|problem|method|result|limitation|conclusion|backup",
+      "title": "页标题",
+      "claim": "一句话主张（内容页必需）",
+      "bullets": ["支撑要点"],
+      "figures": [{"path": "figs/fig3.png", "caption": "Fig 3 …", "source_ref": "论文图 3 · 第 5 页"}],
+      "speaker_note": "讲稿备注",
+      "evidence": [{"claim": "…", "location": "第 X 页 · 表 1", "quote": "…", "confidence": "high"}]
+    }
+  ]
+}
+```
+
+### E.2 edits.json
+
+```json
+{
+  "ops": [
+    {"op": "replace_text", "slide": 2, "from": "2.1", "to": "2.10", "reason": "补全有效位与原文一致"},
+    {"op": "set", "slide": 3, "field": "claim", "value": "提出方法 A", "reason": "补一页一主张"},
+    {"op": "append_bullet", "slide": 3, "value": "步骤二", "reason": "补方法要点"},
+    {"op": "reorder", "order": [1, 3, 2], "reason": "结果页提前到方法页后"}
+  ]
+}
+```
+
+`build_deck.py edit` 应用这些操作，输出新版本 + `change_log.json`。
+
+---
+
+## F. 渲染核对
+
+1. 必出真实预览：`office_render` 逐页 PNG + `office_convert` 出 PDF（或 soffice）。
+2. 逐页核对：溢出/裁切、图表变形、字体替换、页序一致、编辑后全册未变样。
+3. 渲染失败 → `partial` + `limits`「视觉检查未完成」，保留 pptx 与脚本校验。
