@@ -78,18 +78,21 @@ description: "当用户需要把一篇科研论文转成可讲解的学术 PPT �
    - **同行专家**：可多放技术细节与对照；
    - **普通听众**：少术语、多直观结论、少页。
 2. 时长预算（默认，可被 case.json 覆盖）：约 10 分钟 ~6-8 页、15 分钟 ~10-12 页、20 分钟 ~14-16 页；普通听众单页 ≤4 要点、同行 ≤6 要点。
-3. 超预算：删次要页、合并支撑细节，`changes` 记录取舍理由。
+3. **固定页数（case.json 给「精确页数」时）**：按「必选页 → 合并同 role/移 backup → 保留优先级」处理，丢主线即失败；固定页数下溢出靠删要点/改短语/移备注，**不靠拆页**（规则见 `references/workflow.md` B.3）。
+4. 超预算：删次要页、合并支撑细节，`changes` 记录取舍理由。
 
 ### 第 4 步 — 页级证据回链 + 讲解备注
 
 1. **证据回链（硬性）**：每页每条结论回链论文的图/表/公式编号或原句，`quote` 用论文**原句**（不是改写句）。防「讲到第三页引用不存在的图」：页面引用的图/表编号必须能在论文里找到，且图注与正文引用一致。
-2. **数值/单位逐字照抄**：不取整、不换单位、不改写；示意图不当实验数据。
-3. **讲解备注**：解释条件与限制——这个结论在什么条件下成立、数据范围是什么、有什么 caveat；含过渡句、强调点、被问时去看论文哪里。**不重复页面文字。**
+2. **全来源（硬性）**：除 title/hook 外每个内容页至少一条 `source_ref`，页脚证据回链非空；无来源的内容页判不合格。
+3. **数值/单位逐字照抄**：不取整、不换单位、不改写；示意图不当实验数据。
+4. **页级不确定**：读不出的图表/未报告的限制/材料冲突按「页号 + 事项」写进 `uncertainty`；low/medium 结论页面显式标「[未验证]/[OCR 不确定]」。
+5. **讲解备注**：解释条件与限制——这个结论在什么条件下成立、数据范围是什么、有什么 caveat；含过渡句、强调点、被问时去看论文哪里。**不重复页面文字。**
 
 ### 第 5 步 — 生成可编辑 pptx 与渲染核对
 
-1. 用 `references/build_deck.py`（或 python-pptx）按模板/默认版式生成 pptx，写 deck.json、speaker_notes.md、evidence_map.json。
-2. `build_deck.py validate` 校验：页数、备注缺失、要点超限、证据缺失、溢出估算、**叙事弧角色覆盖**、**听众/时长预算**。
+1. 用 `references/build_deck.py`（或 python-pptx）按模板/默认版式生成 pptx，写 deck.json、speaker_notes.md、evidence_map.json。有模板时优先写模板母版/版式/占位符、继承主题字体/主题色；无模板用默认 16:9 固定字号阶梯（规则见 `references/workflow.md` G）。
+2. `build_deck.py validate` 校验：页数、备注缺失、要点超限、证据缺失、溢出估算、**叙事弧角色覆盖**、**听众/时长/固定页数预算**。
 3. **渲染核对**：产出真实 PDF/PNG 预览（`office_render`/`office_convert` 或 soffice），逐页核对溢出/裁切/字体/图表变形/页序一致。渲染失败 → `partial` + `limits`「视觉检查未完成」。
 
 ### 第 6 步 — 写 result.json 与产物
@@ -214,4 +217,4 @@ python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]   
 python build_deck.py render   --pptx out.pptx [--outdir dir]                    # soffice 出 PDF
 ```
 
-`deck.json` 支持 `meta.audience` 与 `meta.time_minutes`；结构见 `references/workflow.md` 附录 A。
+`deck.json` 支持 `meta.audience`、`meta.time_minutes` 与 `meta.page_count`（固定页数）；结构见 `references/workflow.md` 附录 E。
