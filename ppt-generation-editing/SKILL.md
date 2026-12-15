@@ -67,10 +67,13 @@ description: "当用户需要生成或编辑学术 PPT（演示稿）时触发�
 
 ### 第 2 步 — 学术页面生成（一页一主张）
 
-1. **页序规划**：默认叙事弧 `标题 → 问题 → 方法 → 结果(每个主结论一页) → 限制 → 结论`；每页标注叙事角色（`role`）。
-2. **一页一主张（硬性）**：内容页每页只一句 `claim`；要点只支撑该主张；标题 ≤60 字、单页 ≤6 要点、要点 ≤96 字。
-3. **内容取舍**：主结论单独占页，支撑细节要点化或进备份页。
-4. 图表/公式/引用只上「论文里真实存在」的，编号与正文引用一致。
+1. **先提主线（四要素）**：锁定 问题/方法/结果/限制 形成叙事骨架；结果挂图/表+数字+页码，限制缺失写 `uncertainty` 不编造（规则见 `references/workflow.md` G）。
+2. **页序规划**：默认叙事弧 `标题 → 问题 → 方法 → 结果(每个主结论一页) → 限制 → 结论`；每页标注叙事角色（`role`）。
+3. **一页一主张（硬性）**：内容页每页只一句 `claim`；要点只支撑该主张；标题 ≤60 字、单页 ≤6 要点、要点 ≤96 字。
+4. **内容取舍**：主结论单独占页，支撑细节要点化或进备份页。
+5. **按听众/时长/固定页数选页**：听众画像决定单页要点上限与术语粒度；case.json 给**精确页数**时按「必选页→合并/移 backup→保留优先级」处理，丢主线即失败（规则见 `references/workflow.md` H）。
+6. **讲解备注（四要素）**：每页备注写过渡/强调点/条件限制/被问时定位，不重复页面 bullets（规则见 `references/workflow.md` I）。
+7. 图表/公式/引用只上「论文里真实存在」的，编号与正文引用一致；除 title/hook 外每个内容页至少一条 `source_ref`。
 
 ### 第 3 步 — 内容编辑（保持术语符号一致 + 记录改动）
 
@@ -94,9 +97,10 @@ description: "当用户需要生成或编辑学术 PPT（演示稿）时触发�
 
 ### 第 6 步 — 校验、渲染、写 result.json
 
-1. `build_deck.py validate` 校验：页数、备注缺失、要点超限、证据缺失、溢出估算、**一页一主张**（内容页无 claim 即失败）。
-2. **渲染核对**：产出真实 PDF/PNG 预览并逐页核对（溢出/裁切/图表变形/字体/页序）；渲染失败 → `partial` + `limits`。
-3. 写 result.json，`changes` 汇总所有编辑痕迹，`uncertainty` 记录无法判断项。
+1. `build_deck.py validate` 校验：页数、备注缺失、要点超限、证据缺失、溢出估算、**一页一主张**（内容页无 claim 即失败）、**主线四要素覆盖**、**听众/时长/固定页数预算**。
+2. **模板约束**：有模板优先写母版/版式/占位符、继承主题字体/主题色；字号层级 标题 28/主张 20/正文 18/图注 12/页脚 9；长标题/多图/大表按规则适配（见 `references/workflow.md` J）。
+3. **渲染核对**：产出真实 PDF/PNG 预览并逐页核对（溢出/裁切/图表变形/字体/页序）；渲染失败 → `partial` + `limits`。
+4. 写 result.json，`changes` 汇总所有编辑痕迹，`uncertainty` 记录无法判断项。
 
 ---
 
@@ -219,4 +223,4 @@ python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]   
 python build_deck.py render   --pptx out.pptx [--outdir dir]                      # soffice 出 PDF
 ```
 
-`edits.json` 编辑操作与 `deck.json` 结构见 `references/workflow.md` 附录。
+`edits.json` 编辑操作与 `deck.json` 结构见 `references/workflow.md` 附录 E；`deck.json` 的 `meta` 可带 `audience`/`time_minutes`/`page_count`（固定页数）供预算校验。
