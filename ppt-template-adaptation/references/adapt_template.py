@@ -221,7 +221,10 @@ def validate(pptx_path, template_path):
     masters = set()
     fonts = {"title": set(), "body": set()}
     overflow = []
+    notes_count = 0
     for i, slide in enumerate(prs.slides, start=1):
+        if slide.has_notes_slide and (slide.notes_slide.notes_text_frame.text or "").strip():
+            notes_count += 1
         if slide.slide_layout and slide.slide_layout.slide_master:
             masters.add(slide.slide_layout.slide_master.part.partname)
         for shape in slide.shapes:
@@ -253,6 +256,8 @@ def validate(pptx_path, template_path):
             warnings.append("inconsistent %s fonts: %s" % (k, sorted(v)))
     if overflow:
         issues.append("overflow detected: %d shape(s)" % len(overflow))
+    if len(prs.slides) and notes_count == 0:
+        warnings.append("no speaker notes found on any slide (notes may have been lost during adaptation)")
     return {
         "pptx": os.path.basename(pptx_path),
         "template": os.path.basename(template_path),
@@ -260,6 +265,7 @@ def validate(pptx_path, template_path):
         "masters": sorted(masters),
         "fonts": {k: sorted(v) for k, v in fonts.items()},
         "overflow": overflow,
+        "notes_preserved": notes_count,
         "issues": issues,
         "warnings": warnings,
         "passed": not issues,
