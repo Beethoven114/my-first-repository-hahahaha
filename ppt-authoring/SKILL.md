@@ -78,6 +78,7 @@ description: "当用户需要把论文或研究材料组织成结构清楚、证
 3. **信息密度上限**（防堆叠）：单页 ≤ 6 条要点，标题 ≤ 60 字，单条要点 ≤ 96 字；超出即拆分页面或改写为短语，**不靠缩字号硬塞**。
 4. **图表引用**：每张图/表必须有 `caption`（图注）+ `source_ref`（回链：论文图/表编号 + 页码）；示意图不得当实验数据展示；数值/单位逐字照抄原文，不改写、不取整、不换单位。
 5. **讲解顺序**：备注里写明每页的过渡句（上一页→本页→下一页）、强调点、被问到时补充的证据位置。
+6. **按听众/时长/固定页数选页**：听众画像决定信息侧重/术语/单页要点上限（导师/评审≤5、同行≤6、普通听众≤4）；时长映射页数预算；case.json 给定**精确页数**时按「必选页 → 合并/移 backup → 保留优先级」处理（规则见 `references/workflow.md` I 节）。
 
 ### 第 3 步 — 按模板生成可编辑 pptx 与讲稿备注
 
@@ -89,9 +90,10 @@ description: "当用户需要把论文或研究材料组织成结构清楚、证
 ### 第 4 步 — 逐页回填证据、检查渲染
 
 1. **证据映射（硬性）**：每个关键结论写一条 `{claim, location, quote, confidence}`；`location` 精确到「第 X 页/段落/图表/公式编号」，`quote` 是原文**简短片段**，`confidence`：原文直引=high、重述/合并=medium、猜测/缺失=low。
-2. **诚实标注**：读不出的图表、找不到的字段、材料冲突 → 写进 `uncertainty`；「无法判断」绝不写成事实。
-3. **脚本校验**：`build_deck.py validate` 检查页数、备注缺失、要点超限、证据缺失、文本溢出估算、主线（问题/方法/结果/限制）是否覆盖。
-4. **渲染检查**：对可编辑 Office/幻灯片产物，**必须同时产出真实渲染的 PDF/PNG 预览**（`office_render` 逐页 PNG + `office_convert` 出 PDF，或 `soffice --headless`）；人工（或视觉模型）逐页核对：文字是否溢出/被裁、图表是否变形、字体是否被替换、导出与 pptx 是否一致。渲染失败走异常处理，并把「视觉检查未完成」如实写进 `limits`。
+2. **全来源（硬性）**：除 title/hook 外每个内容页至少一条 `source_ref`，页脚证据回链「location | quote」非空；无来源的内容页判不合格。
+3. **诚实标注（页级）**：读不出的图表、找不到的字段、材料冲突 → 按「页号 + 事项」写进 `uncertainty`（不只写全局）；low/medium 结论在页面显式标「[未验证]/[OCR 不确定]/[材料冲突]」；「无法判断」绝不写成事实。
+4. **脚本校验**：`build_deck.py validate` 检查页数、备注缺失、要点超限、证据缺失、文本溢出估算、主线（问题/方法/结果/限制）是否覆盖，及听众/时长/固定页数预算。
+5. **渲染检查**：对可编辑 Office/幻灯片产物，**必须同时产出真实渲染的 PDF/PNG 预览**（`office_render` 逐页 PNG + `office_convert` 出 PDF，或 `soffice --headless`）；人工（或视觉模型）逐页核对：文字是否溢出/被裁、图表是否变形、字体是否被替换、导出与 pptx 是否一致。渲染失败走异常处理，并把「视觉检查未完成」如实写进 `limits`。
 
 ### 第 5 步 — 写入 result.json 与产物
 
@@ -221,4 +223,4 @@ python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]   
 python build_deck.py render   --pptx out.pptx [--outdir dir]                    # soffice 出 PDF（无 soffice 则提示用 office_render）
 ```
 
-`deck.json` 结构见 `references/workflow.md` 附录 A；渲染是运行时步骤，pptx 是可编辑的「事实源」。
+`deck.json` 结构见 `references/workflow.md` 附录 G；`meta` 可带 `audience`/`time_minutes`/`page_count`（固定页数）供预算校验；渲染是运行时步骤，pptx 是可编辑的「事实源」。
