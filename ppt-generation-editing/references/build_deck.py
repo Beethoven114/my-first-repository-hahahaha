@@ -59,6 +59,17 @@ CHARS_PER_LINE = 78
 CLAIM_ROLES = {"problem", "method", "result", "limitation", "conclusion", "claim"}
 NO_CLAIM_ROLES = {"title", "section", "agenda", "backup", "thankyou"}
 
+# roles that do not require a source backlink
+NO_EVIDENCE_ROLES = NO_CLAIM_ROLES | {"hook"}
+
+# mainline roles the deck should trace (warning-level)
+MAINLINE_ROLES = ("problem", "method", "result", "limitation")
+MAINLINE_ALT = {"limitation": ("conclusion", "limitation")}
+
+# audience -> (max_bullets_per_slide, slides_per_10min)
+AUDIENCE_PROFILE = {"expert": (6, 9), "general": (4, 6), "defense": (5, 7)}
+DEFAULT_PROFILE = (6, 8)
+
 ACCENT = RGBColor(0x1F, 0x4E, 0x79)
 DARK = RGBColor(0x22, 0x22, 0x22)
 GRAY = RGBColor(0x66, 0x66, 0x66)
@@ -237,6 +248,35 @@ def apply_edits(deck, edit_spec):
     return deck, log
 
 
+def _mainline_check(roles):
+    warnings = []
+    for r in MAINLINE_ROLES:
+        alts = MAINLINE_ALT.get(r, (r,))
+        if not (roles & set(alts)):
+            warnings.append("mainline role missing: %s (need problem->method->result->limitation arc)" % r)
+    return warnings
+
+
+def _budget_check(deck, slides):
+    meta = deck.get("meta") or {}
+    audience = meta.get("audience", "expert")
+    minutes = meta.get("time_minutes")
+    page_count = meta.get("page_count")
+    max_bullets, slides_per_10 = AUDIENCE_PROFILE.get(audience, DEFAULT_PROFILE)
+    warnings = []
+    over = [i + 1 for i, s in enumerate(slides) if len(s.get("bullets") or []) > max_bullets]
+    if over:
+        warnings.append("slides %s exceed %d-bullet budget for audience '%s'" % (over, max_bullets, audience))
+    if page_count:
+        if len(slides) != int(page_count):
+            warnings.append("FIXED page count %d not met: deck has %d slides (must be exact; prefer partial over breaking mainline)" % (int(page_count), len(slides)))
+    elif minutes:
+        budget = max(1, round(slides_per_10 * minutes / 10.0))
+        if len(slides) > budget:
+            warnings.append("slide count %d exceeds %d-min budget ~%d for audience '%s'" % (len(slides), minutes, budget, audience))
+    return warnings
+
+
 def validate(deck_path, pptx_path):
     with open(deck_path, "r", encoding="utf-8-sig") as f:
         deck = json.load(f)
@@ -245,6 +285,7 @@ def validate(deck_path, pptx_path):
     slides = deck.get("slides", [])
     if len(prs.slides) != len(slides):
         issues.append("slide count mismatch: pptx=%d spec=%d" % (len(prs.slides), len(slides)))
+    roles = set()
     per_slide = []
     for i, spec in enumerate(slides):
         problems = []
@@ -255,6 +296,8 @@ def validate(deck_path, pptx_path):
         ev = spec.get("evidence") or []
         figures = spec.get("figures") or []
         role = (spec.get("role") or "").strip()
+        if role:
+            roles.add(role)
         if not title:
             problems.append("missing title")
         elif len(title) > MAX_TITLE_CHARS:
@@ -271,7 +314,7 @@ def validate(deck_path, pptx_path):
                 problems.append("bullet too long: %.40s..." % str(b))
         if not note:
             problems.append("missing speaker note")
-        if not ev:
+        if not ev and role not in NO_EVIDENCE_ROLES:
             problems.append("missing evidence")
         for e in ev:
             for k in ("claim", "location", "quote", "confidence"):
@@ -290,9 +333,14 @@ def validate(deck_path, pptx_path):
         if problems:
             issues.append("slide %d (%s): %s" % (i + 1, title or "?", "; ".join(problems)))
         per_slide.append({"slide": i + 1, "title": title, "role": role, "ok": not problems, "problems": problems})
+
+    warnings += _mainline_check(roles)
+    warnings += _budget_check(deck, slides)
+
     return {
         "deck": os.path.basename(deck_path), "pptx": os.path.basename(pptx_path),
         "slide_count": len(slides), "issues": issues, "warnings": warnings,
+        "mainline": {"roles_found": sorted(roles)},
         "passed": not issues, "per_slide": per_slide,
     }
 
