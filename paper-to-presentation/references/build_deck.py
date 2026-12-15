@@ -59,6 +59,9 @@ AUDIENCE_PROFILE = {
 }
 DEFAULT_PROFILE = (6, 8)
 
+# roles that do not require a source backlink (title/hook/backup are structural)
+NO_EVIDENCE_ROLES = {"title", "hook", "backup", "section", "agenda", "thankyou"}
+
 ARC_ORDER = ("hook", "problem", "method", "result", "limitation", "conclusion")
 # a slide whose role contributes to "problem" stage
 PROBLEM_ROLES = {"hook", "problem"}
@@ -184,8 +187,8 @@ def _arc_check(roles):
     if not (roles & LIMIT_ROLES):
         warnings.append("no limitation/conclusion slide (honesty gap)")
     # order sanity: result must not appear before method
-    if "method" in roles and ordered:
-        if ordered.index("method") > ordered.index("result") if "result" in ordered else False:
+    if "method" in ordered and "result" in ordered:
+        if ordered.index("method") > ordered.index("result"):
             warnings.append("result slide appears before method slide (suspicious order)")
     return warnings
 
@@ -194,9 +197,13 @@ def _budget_check(deck, slides):
     meta = deck.get("meta") or {}
     audience = meta.get("audience", "expert")
     minutes = meta.get("time_minutes")
+    page_count = meta.get("page_count")  # exact page count (hard), if given
     max_bullets, slides_per_10 = AUDIENCE_PROFILE.get(audience, DEFAULT_PROFILE)
     warnings = []
-    if minutes:
+    if page_count:
+        if len(slides) != int(page_count):
+            warnings.append("FIXED page count %d not met: deck has %d slides (must be exact; prefer partial over breaking mainline)" % (int(page_count), len(slides)))
+    elif minutes:
         budget = max(1, round(slides_per_10 * minutes / 10.0))
         if len(slides) > budget:
             warnings.append("slide count %d exceeds %d-min budget ~%d for audience '%s'"
@@ -240,7 +247,7 @@ def validate(deck_path, pptx_path):
                 problems.append("bullet too long: %.40s..." % str(b))
         if not note:
             problems.append("missing speaker note")
-        if not ev:
+        if not ev and role not in NO_EVIDENCE_ROLES:
             problems.append("missing evidence")
         for e in ev:
             for k in ("claim", "location", "quote", "confidence"):
