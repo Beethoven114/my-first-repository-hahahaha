@@ -70,6 +70,17 @@ CHARS_PER_LINE_FOOTER = 150
 MAINLINE_ROLES = ("problem", "method", "result", "limitation")
 MAINLINE_ALT = {"limitation": ("conclusion", "limitation")}
 
+# audience -> (max_bullets_per_slide, slides_per_10min)
+AUDIENCE_PROFILE = {
+    "expert": (6, 9),
+    "general": (4, 6),
+    "defense": (5, 7),
+}
+DEFAULT_PROFILE = (6, 8)
+
+# roles that do not require a source backlink (title/hook/backup are structural)
+NO_EVIDENCE_ROLES = {"title", "hook", "backup", "section", "agenda", "thankyou"}
+
 ACCENT = RGBColor(0x1F, 0x4E, 0x79)
 DARK = RGBColor(0x22, 0x22, 0x22)
 GRAY = RGBColor(0x66, 0x66, 0x66)
@@ -98,6 +109,29 @@ def _estimate_text_height(text, chars_per_line, size_pt):
     for para in text.split("\n"):
         lines += max(1, -(-len(para) // chars_per_line))
     return lines * (size_pt * 1.22) / 72.0
+
+
+def _budget_check(deck, slides):
+    """Audience/time/fixed-page-count budget (mirrors workflow.md section I)."""
+    meta = deck.get("meta") or {}
+    audience = meta.get("audience", "expert")
+    minutes = meta.get("time_minutes")
+    page_count = meta.get("page_count")  # exact page count (hard), if given
+    max_bullets, slides_per_10 = AUDIENCE_PROFILE.get(audience, DEFAULT_PROFILE)
+    warnings = []
+    # per-slide bullet budget by audience
+    over = [i + 1 for i, s in enumerate(slides) if len(s.get("bullets") or []) > max_bullets]
+    if over:
+        warnings.append("slides %s exceed %d-bullet budget for audience '%s'" % (over, max_bullets, audience))
+    # fixed (exact) page count is a HARD constraint
+    if page_count:
+        if len(slides) != int(page_count):
+            warnings.append("FIXED page count %d not met: deck has %d slides (must be exact; do not split/merge to break mainline — prefer partial)" % (int(page_count), len(slides)))
+    elif minutes:
+        budget = max(1, round(slides_per_10 * minutes / 10.0))
+        if len(slides) > budget:
+            warnings.append("slide count %d exceeds %d-min budget ~%d for audience '%s'" % (len(slides), minutes, budget, audience))
+    return warnings
 
 
 def build(deck_path, pptx_path):
@@ -221,7 +255,7 @@ def validate(deck_path, pptx_path):
                 problems.append("bullet too long: %.40s..." % str(b))
         if not note:
             problems.append("missing speaker note")
-        if not ev:
+        if not ev and role not in NO_EVIDENCE_ROLES:
             problems.append("missing evidence")
         for e in ev:
             for k in ("claim", "location", "quote", "confidence"):
@@ -252,6 +286,8 @@ def validate(deck_path, pptx_path):
             missing.append(r)
     if missing:
         warnings.append("mainline roles missing: %s (need question->method->result->limitation arc)" % ", ".join(missing))
+
+    warnings += _budget_check(deck, slides)
 
     return {
         "deck": os.path.basename(deck_path),
