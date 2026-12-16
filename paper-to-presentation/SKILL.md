@@ -84,16 +84,16 @@ description: "当用户需要把一篇科研论文转成可讲解的学术 PPT �
 ### 第 4 步 — 页级证据回链 + 讲解备注
 
 1. **证据回链（硬性）**：每页每条结论回链论文的图/表/公式编号或原句，`quote` 用论文**原句**（不是改写句）。防「讲到第三页引用不存在的图」：页面引用的图/表编号必须能在论文里找到，且图注与正文引用一致。
-2. **全来源（硬性）**：除 title/hook 外每个内容页至少一条 `source_ref`，页脚证据回链非空；无来源的内容页判不合格。
-3. **数值/单位逐字照抄**：不取整、不换单位、不改写；示意图不当实验数据。
+2. **页级 source_ref（硬性三字段）**：除 title/hook/backup 外每个内容页必须同时有 `source_ref`（论文图/表/章节/页码）、`source_quote`（论文**原句**简短 quote）、`source_confidence`（high|medium|low）三字段；脚本校验缺一即失败。缺来源页标「[无来源]」，不臆造页码。
+3. **数值/单位/方法名逐字照抄（硬性）**：不取整、不换单位、不改写（improved 不写「大幅提升」）；**改写只改表达不改事实**，每处表达改写记 `changes`（from→to→reason）；示意图不当实验数据。
 4. **页级不确定**：读不出的图表/未报告的限制/材料冲突按「页号 + 事项」写进 `uncertainty`；low/medium 结论页面显式标「[未验证]/[OCR 不确定]」。
-5. **讲解备注**：解释条件与限制——这个结论在什么条件下成立、数据范围是什么、有什么 caveat；含过渡句、强调点、被问时去看论文哪里。**不重复页面文字。**
+5. **讲解备注（四要素，逐页落地）**：解释条件与限制——这个结论在什么条件下成立、数据范围是什么、有什么 caveat；逐页含①过渡②强调点③条件/限制④被问时（看论文哪页/哪图）。**不重复页面文字**；脚本支持结构化 `{"transition","emphasis","conditions","followup"}` 逐字段校验。
 
 ### 第 5 步 — 生成可编辑 pptx 与渲染核对
 
 1. 用 `references/build_deck.py`（或 python-pptx）按模板/默认版式生成 pptx，写 deck.json、speaker_notes.md、evidence_map.json。有模板时优先写模板母版/版式/占位符、继承主题字体/主题色；无模板用默认 16:9 固定字号阶梯（规则见 `references/workflow.md` G）。
-2. `build_deck.py validate` 校验：页数、备注缺失、要点超限、证据缺失、溢出估算、**叙事弧角色覆盖**、**听众/时长/固定页数预算**。
-3. **渲染核对**：产出真实 PDF/PNG 预览（`office_render`/`office_convert` 或 soffice），逐页核对溢出/裁切/字体/图表变形/页序一致。渲染失败 → `partial` + `limits`「视觉检查未完成」。
+2. `build_deck.py validate` 校验：页数、备注四要素、要点超限、页级 source_ref/quote/confidence 缺失、溢出估算、**叙事弧角色覆盖**、**听众/时长/固定页数预算**；`build`/`result` 子命令**产出并校验 `result.json`**（七字段 + `output_contract` 镜像）。
+3. **渲染核对**：产出真实 PDF/PNG 预览（`office_render`/`office_convert` 或 soffice），逐页核对溢出/裁切/字体/图表变形/项目符号/页序一致。渲染失败 → `partial` + `limits`「视觉检查未完成」；无 soffice 时 `render` 子命令降级为 render_report `status=degraded`（exit 0）并提示 office_render，不误报失败。
 
 ### 第 6 步 — 写 result.json 与产物
 
@@ -148,6 +148,10 @@ description: "当用户需要把一篇科研论文转成可讲解的学术 PPT �
 | 文本溢出 | 渲染后文字出界 | 拆分页面或改短语，重渲染，不缩字号硬塞。 |
 | 字体缺失回退 | 导出字体被替换 | 用模板字体，缺失则换可用字体并记 `limits`。 |
 | 渲染工具不可用 | office_render/soffice 均失败 | 保留 pptx 与脚本校验，`partial` + `limits`「视觉检查未完成」。 |
+| 内容页缺 source_ref/quote/confidence | 脚本报 missing source_ref/source_quote/invalid confidence | 回论文定位补三字段；仍无来源该页标「[无来源]」并 `status=partial`，不臆造。 |
+| 讲稿缺四要素 | 脚本报 speaker_note missing element | 按过渡/强调/条件限制/被问时逐项补齐；确实无信息写「无」并记 `uncertainty`。 |
+| 数值/单位/方法名不一致 | 页面数字与原句逐字比对不符 | 以论文原句为准改正并 `changes` 记 from→to→reason；无法确认写 `uncertainty` 不改。 |
+| 渲染降级（无 soffice） | render 子命令 status=degraded | 走 office_render/office_convert 出预览；仍无预览 `partial` + `limits`。 |
 
 任何失败都写清**原因 + 可人工接管的位置**；宁可 `partial` 也不硬凑 `success`，不覆盖原文件。
 
@@ -212,9 +216,10 @@ description: "当用户需要把一篇科研论文转成可讲解的学术 PPT �
 `references/build_deck.py` 为确定性参考实现，额外内置**叙事弧校验**与**听众/时长预算校验**：
 
 ```bash
-python build_deck.py build    --deck deck.json --pptx out.pptx [--outdir dir]   # 生成+校验+渲染清单
-python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]   # 校验（叙事弧+预算）
-python build_deck.py render   --pptx out.pptx [--outdir dir]                    # soffice 出 PDF
+python build_deck.py build    --deck deck.json --pptx out.pptx [--outdir dir]   # 生成+校验+渲染清单+result.json
+python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]   # 校验（叙事弧+预算+source_ref+备注四要素）
+python build_deck.py render   --pptx out.pptx [--outdir dir]                    # soffice 出 PDF；无 soffice 降级 render_report=degraded（exit 0）
+python build_deck.py result   --deck deck.json --pptx out.pptx --result result.json [--render render_report.json] [--meta meta.json]  # 组装并校验 result.json
 ```
 
-`deck.json` 支持 `meta.audience`、`meta.time_minutes` 与 `meta.page_count`（固定页数）；结构见 `references/workflow.md` 附录 E。
+`deck.json` 支持 `meta.audience`、`meta.time_minutes` 与 `meta.page_count`（固定页数）；每页新增硬字段 `source_ref`/`source_quote`/`source_confidence`，备注可用四要素对象；结构见 `references/workflow.md` 附录 E。`build`/`result` 产出 `result.json` 并经 `check_result` 校验。
