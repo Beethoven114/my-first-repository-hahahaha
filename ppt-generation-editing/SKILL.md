@@ -72,16 +72,16 @@ description: "当用户需要生成或编辑学术 PPT（演示稿）时触发�
 3. **一页一主张（硬性）**：内容页每页只一句 `claim`；要点只支撑该主张；标题 ≤60 字、单页 ≤6 要点、要点 ≤96 字。
 4. **内容取舍**：主结论单独占页，支撑细节要点化或进备份页。
 5. **按听众/时长/固定页数选页**：听众画像决定单页要点上限与术语粒度；case.json 给**精确页数**时按「必选页→合并/移 backup→保留优先级」处理，丢主线即失败（规则见 `references/workflow.md` H）。
-6. **讲解备注（四要素）**：每页备注写过渡/强调点/条件限制/被问时定位，不重复页面 bullets（规则见 `references/workflow.md` I）。
-7. 图表/公式/引用只上「论文里真实存在」的，编号与正文引用一致；除 title/hook 外每个内容页至少一条 `source_ref`。
+6. **讲解备注（四要素，逐页落地）**：每页备注写过渡/强调点/条件限制/被问时定位，不重复页面 bullets；支持结构化 `{"transition","emphasis","conditions","followup"}`，脚本逐字段校验缺一即失败（规则见 `references/workflow.md` I）。
+7. 图表/公式/引用只上「论文里真实存在」的，编号与正文引用一致；除 title/hook/backup 外每个内容页**三字段齐备** `source_ref`（页码/图表/章节）+ `source_quote`（原文 quote）+ `source_confidence`（high|medium|low），缺一脚本判失败，缺来源页标「[无来源]」不臆造。
 
 ### 第 3 步 — 内容编辑（保持术语符号一致 + 记录改动）
 
-1. **压缩**：删从句/修饰，保留数字/单位/方法名/结论表述逐字照抄；长句改短语。
+1. **压缩**：删从句/修饰，保留数字/单位/方法名/结论表述逐字照抄；长句改短语；**只改表达不改事实**，每处表达改写记 `changes`（from→to→reason）。
 2. **扩写**：只补「论文里有的」细节，不引入新事实；补的来源写进 `evidence`。
-3. **换受众**：按听众画像改术语粒度与信息量（导师突出方法与边界、同行多细节、普通听众少术语），结论不变。
+3. **换受众**：按听众画像改术语粒度与信息量（导师突出方法与边界、同行多细节、普通听众少术语），结论不变；数字/单位/方法名不动。
 4. **换语言**：术语与符号跟论文原文对齐（缩写首次给全称）；数值/单位不随翻译改变。
-5. **每次编辑写 `change_log`**：`{op, slide, field, from, to, reason}`；不直接改 pptx 母版，改动只落当前页/当前字段，防「改一页改坏所有页」。
+5. **每次编辑写 `change_log`**：`{op, slide, field, from, to, reason}`；不直接改 pptx 母版，改动只落当前页/当前字段，防「改一页改坏所有页」。凡涉及数字/单位/方法名的改动必须回论文原文复核并记录，无法确认的标 `uncertainty` 不改。
 
 ### 第 4 步 — 图表插入与核对
 
@@ -97,9 +97,9 @@ description: "当用户需要生成或编辑学术 PPT（演示稿）时触发�
 
 ### 第 6 步 — 校验、渲染、写 result.json
 
-1. `build_deck.py validate` 校验：页数、备注缺失、要点超限、证据缺失、溢出估算、**一页一主张**（内容页无 claim 即失败）、**主线四要素覆盖**、**听众/时长/固定页数预算**。
+1. `build_deck.py validate` 校验：页数、备注四要素、要点超限、页级 source_ref/quote/confidence 缺失、溢出估算、**一页一主张**（内容页无 claim 即失败）、**主线四要素覆盖**、**听众/时长/固定页数预算**；`build`/`result` 子命令**产出并校验 `result.json`**（七字段 + `output_contract` 镜像）。
 2. **模板约束**：有模板优先写母版/版式/占位符、继承主题字体/主题色；字号层级 标题 28/主张 20/正文 18/图注 12/页脚 9；长标题/多图/大表按规则适配（见 `references/workflow.md` J）。
-3. **渲染核对**：产出真实 PDF/PNG 预览并逐页核对（溢出/裁切/图表变形/字体/页序）；渲染失败 → `partial` + `limits`。
+3. **渲染核对**：产出真实 PDF/PNG 预览并逐页核对（溢出/裁切/图表变形/字体/项目符号/页序）；渲染失败 → `partial` + `limits`；无 soffice 时 `render` 子命令降级 render_report `status=degraded`（exit 0）并提示 office_render，不误报失败。
 4. 写 result.json，`changes` 汇总所有编辑痕迹，`uncertainty` 记录无法判断项。
 
 ---
@@ -152,6 +152,10 @@ description: "当用户需要生成或编辑学术 PPT（演示稿）时触发�
 | 文本溢出 | 渲染后出界/被裁 | 拆分页面或改短语，重渲染，不缩字号硬塞。 |
 | 回退失败 | 历史版本缺失/损坏 | 保留 change_log 逐条逆向撤销；仍失败 `partial` + `limits`。 |
 | 渲染工具不可用 | office_render/soffice 均失败 | 保留 pptx 与脚本校验，`partial` + `limits`「视觉检查未完成」。 |
+| 内容页缺 source_ref/quote/confidence | 脚本报 missing source_ref/source_quote/invalid confidence | 回论文定位补三字段；仍无来源该页标「[无来源]」并 `status=partial`，不臆造。 |
+| 讲稿缺四要素 | 脚本报 speaker_note missing element | 按过渡/强调/条件限制/被问时补齐；无信息写「无」并记 `uncertainty`。 |
+| 数值/单位/方法名不一致 | 页面数字与原文逐字比对不符 | 以原文为准改正 + `changes` 记 from→to→reason；无法确认写 `uncertainty` 不改。 |
+| 渲染降级（无 soffice） | render 子命令 status=degraded | 走 office_render/office_convert；仍无预览 `partial` + `limits`。 |
 
 任何失败都写清**原因 + 可人工接管的位置**；宁可 `partial` 也不硬凑 `success`，历史版本保留可回退。
 
@@ -217,10 +221,11 @@ description: "当用户需要生成或编辑学术 PPT（演示稿）时触发�
 `references/build_deck.py` 为确定性参考实现，支持生成、编辑、校验（一页一主张）、版本化：
 
 ```bash
-python build_deck.py build    --deck deck.json --pptx out.pptx [--outdir dir]     # 生成+校验+渲染清单
+python build_deck.py build    --deck deck.json --pptx out.pptx [--outdir dir]     # 生成+校验+渲染清单+result.json
 python build_deck.py edit     --deck deck.json --edit edits.json --out deck.v2.json [--outdir dir]  # 应用编辑+change_log
-python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]     # 校验（一页一主张）
-python build_deck.py render   --pptx out.pptx [--outdir dir]                      # soffice 出 PDF
+python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]     # 校验（一页一主张+source_ref+备注四要素）
+python build_deck.py render   --pptx out.pptx [--outdir dir]                      # soffice 出 PDF；无 soffice 降级 render_report=degraded（exit 0）
+python build_deck.py result   --deck deck.json --pptx out.pptx --result result.json [--render render_report.json] [--meta meta.json]  # 组装并校验 result.json
 ```
 
-`edits.json` 编辑操作与 `deck.json` 结构见 `references/workflow.md` 附录 E；`deck.json` 的 `meta` 可带 `audience`/`time_minutes`/`page_count`（固定页数）供预算校验。
+`edits.json` 编辑操作与 `deck.json` 结构见 `references/workflow.md` 附录 E；每页新增硬字段 `source_ref`/`source_quote`/`source_confidence`，备注可用四要素对象；`meta` 可带 `audience`/`time_minutes`/`page_count`（固定页数）与 `uncertainty`/`changes`/`limits`。`build`/`result` 产出 `result.json` 并经 `check_result` 校验；`edit` 输出新版本后需重跑 `build`/`result` 再生成 pptx + result.json。
