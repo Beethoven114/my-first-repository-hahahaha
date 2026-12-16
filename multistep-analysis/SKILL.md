@@ -49,7 +49,7 @@ description: "当用户需要把一份原始数据通过多步骤编排（导入
 - `result.json`：唯一权威结果（第 5 节结构），含 `case_id` 与 `output_contract` 全部字段。
 - `ledger.json`：步骤账本（每步 input/rules/result/version/status）。
 - `consistency.json`：端到端一致性核对结果（报告 == 数据 == 统计）与版本漂移标记。
-- `artifacts/`：每步产物（`raw_snapshot.csv`、`field_map.json`、`cleaned.csv`、`statistics.json`、`plots/*.svg`、`report.md`、`change_log.csv`）。
+- `artifacts/`：每步产物（`caliber.json`、`raw_snapshot.csv`、`field_map.json`、`cleaned.csv`、`statistics.json`、`plots/*.svg`、`report.md`、`change_log.csv`）。其中 `caliber.json` 是**统计口径锁定**产物：第 1 步冻结分析口径并生成哈希，每步引用同一版本，结尾重哈希校验是否被中途改写。
 - `pipeline.py`（或等价脚本）与 `run.log`：可复跑代码、依赖版本、执行顺序。
 
 ---
