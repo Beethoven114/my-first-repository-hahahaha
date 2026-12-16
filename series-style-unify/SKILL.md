@@ -54,8 +54,9 @@ description: "当用户需要把一套多张科研插图统一素材与视觉风
 
 **脚本（确定性风格校验）**
 ```
-python style_check.py <manifest.json> <输出目录>
+python style_check.py <manifest.json> <输出目录> [--case-id <id>]
 ```
+产出 `style_report.json` + `result.json` 骨架（脚本只校验不改图，`changes` 为空）。
 
 ---
 
@@ -66,34 +67,39 @@ python style_check.py <manifest.json> <输出目录>
 ### 第 1 步 — 读取输入，提取样式令牌
 
 1. 读 `/input/case.json`、`/input/task.md`，记下 `case_id`、图稿清单、指定对象与数量、参考样式。
-2. 从参考图/样式要求提取**样式令牌**，写入 `style.json`：
+2. 从参考图/样式要求提取**样式令牌**，写入 `style.json`（完整规则表见 `references/style-spec.md` B 节）：
    - `palette`：允许的配色集合（hex，不含背景中性色）；
-   - `font`：字体族 + 允许字号集合；
-   - `line`：允许线宽集合；
+   - `font`：字体族（西文 `family` + 中文 `family_cjk`）+ 允许字号集合（按用途分级）；
+   - `line`：允许线宽集合（节点描边/连线；数据图另含坐标轴/网格线宽）；
    - `icons`：图标画法（如 enzyme=rounded_rect、metabolite=circle、pathway=arrow）；
-   - `assets`：素材映射（object → asset 文件）。
-3. 素材文件逐一确认存在、可引用。
+   - `assets`：素材映射（object → asset 文件）；
+   - `legend`/`axis`/`numbering`：图例位置/字号/边框、坐标轴刻度/单位、编号前缀/位置/字号（仅当系列含数据图/多面板时适用）；
+   - `figures`：本系列全部图稿清单（含新增/替换后的完整集合）。
+3. 素材文件逐一确认存在、可引用；素材缺失/对象含义未给定 → 按异常表处置，不硬套。
 
 ### 第 2 步 — 建立素材对应关系
 
 1. 把案例指定的对象 → 素材、图标 → 画法写成 `asset_map.json`，逐条对应，不重不漏。
 2. 同一对象在**所有图稿**中使用同一素材/图标/画法；新增图也照此映射。
 
-### 第 3 步 — 逐张统一（对象画法 + 图标 + 配色 + 字体）
+### 第 3 步 — 逐张统一（对象画法 + 图标 + 配色 + 字体 + 图例/坐标/编号）
 
-1. 对每张图：把对象画法统一（同类对象同形状/同线宽）、图标统一、配色只用 `palette`、字体只用品类与字号。
-2. **保留各图独立内容**：每张图自己的数据、节点数量、连接关系、布局方向不变，只统一视觉令牌。
-3. 新增/替换图稿：新建图沿用 `style.json` + `asset_map.json`，不另起炉灶。
+1. 对每张图：把对象画法统一（同类对象同形状/同线宽）、图标统一、配色只用 `palette` 且**同一对象在所有图中同一颜色**、字体只用 family 与字号集合。
+2. 系列含数据图/多面板时，同时统一**图例**（位置/顺序/字号/边框）、**坐标轴**（刻度方向/轴标签字号/单位写法/网格线）、**编号**（前缀+序号、位置、字号，接续不重复）。
+3. **逐元素改动记录**：每处改动写 `{figure, element, attr, from, to, reason}`，汇总进 `changes`（from→to→reason）；不逐元素记录的改动视为未完成。
+4. **保留各图独立内容**：每张图自己的数据、节点数量、连接关系、布局方向、科学含义不变，只统一视觉令牌。
+5. **新增/替换图稿**：新建图沿用 `style.json` + `asset_map.json`，不另起炉灶；替换图从 `figures` 移除旧图、加入新图；图稿数量变化时按 `style-spec.md` E 节处理。
 
 ### 第 4 步 — 校验一致性（硬性）
 
 1. 用 `style_check.py` 对全部图稿跑一致性校验：越界配色、字体族/字号不符、线宽不符、素材不符逐条报出（带元素定位）。
-2. 任何越界 → 回到第 3 步修正，直到 `style_report.json.pass=true`。
+2. 任何越界 → 回到第 3 步修正，直到 `style_report.json.pass=true`；漏检任何一张图（`figures` 未全覆盖）→ `status=partial`。
+3. 脚本同时产出 `result.json` 骨架（`status`/`evidence`/`uncertainty` 与 `style_report.json` 一致）；用 `--case-id` 传 `case_id`。
 
 ### 第 5 步 — 输出与证据回填
 
 1. 写 `style.json`、`asset_map.json`、`style_report.json`、统一后图稿。
-2. 写 `/app/output/result.json`：`evidence` 逐条给「结论 → 定位」（style 配置条目/图稿元素 id）；`changes` 记录每张图的风格改动（from→to→reason）；`uncertainty` 列素材缺失/样式冲突项；`limits` 说明限制。
+2. 写 `/app/output/result.json`：在 `style_check.py` 产出的骨架基础上补 `case_id`、`output_contract` 全部字段、`style.json`/`asset_map.json` 路径与 `changes`；`evidence` 逐条给「结论 → 定位」（style 配置条目/图稿元素 id）；`changes` 记录每张图的逐元素风格改动（from→to→reason）；`uncertainty` 列素材缺失/样式冲突/对象未定项；`limits` 说明限制。
 
 ---
 
@@ -136,6 +142,9 @@ python style_check.py <manifest.json> <输出目录>
 | 样式冲突 | 参考图自身配色/字体不统一 | 取多数/权威来源，`limits` 说明裁决依据 |
 | 校验越界 | style_report 报 off_palette 等 | 回到第 3 步修正，直到 pass；不静默 |
 | 新增图无对应素材 | asset_map 缺该对象 | 回输入补充映射，`status=partial` |
+| 图例/坐标/编号未给定 | 系列含数据图/多面板但参考样式缺相应令牌 | 仅统一能确定的部分，`uncertainty` 记录缺失令牌，不臆造 |
+| 图稿数量变化 | 新增/替换导致 figures 集合变化 | 更新 `style.json.figures`，逐张重跑 `style_check.py` 全覆盖 |
+| 校验覆盖不全 | `figures` 未含全部图稿 | `status=partial`，补全清单后重跑，不静默 |
 
 任何失败写清**原因 + 可人工接管位置**；宁可 `partial` 不硬凑 `success`。
 
@@ -176,13 +185,13 @@ python style_check.py <manifest.json> <输出目录>
 ## 8. 自检清单（提交前逐项自查）
 
 1. ☐ YAML 头部合法，`description` 含触发词；正文含全部 8 章节。
-2. ☐ 样式令牌（配色/字体/字号/线宽/图标/素材）已从参考提取并写 style.json。
+2. ☐ 样式令牌（配色/字体/字号/线宽/图标/素材/**图例/坐标/编号**）已从参考提取并写 style.json。
 3. ☐ 素材对应关系 asset_map.json 逐条对应、不重不漏。
-4. ☐ 同类对象在所有图稿使用同一素材/图标/画法。
-5. ☐ 各图独立数据、节点数量、连接关系、布局方向不变。
-6. ☐ 新增/替换图稿沿用 style.json + asset_map.json。
-7. ☐ style_check.py 校验通过（pass=true），越界项已修正。
-8. ☐ `style_report.json` 与 `result.json` 一致。
+4. ☐ 同类对象在所有图稿使用同一素材/图标/画法，同一对象同色。
+5. ☐ 各图独立数据、节点数量、连接关系、布局方向、科学含义不变。
+6. ☐ 新增/替换图稿沿用 style.json + asset_map.json；`figures` 清单已更新、全覆盖。
+7. ☐ style_check.py 校验通过（pass=true），越界项已修正；逐元素改动已记 changes（from→to→reason）。
+8. ☐ `style_report.json` 与 `result.json` 一致；脚本 result.json 骨架已补 case_id + output_contract。
 9. ☐ `evidence`/`uncertainty`/`changes`/`limits` 齐全。
-10. ☐ 脚本本地实测通过（合规图通过、越界图报 off_palette/字体/字号/线宽）。
+10. ☐ 脚本本地实测通过（合规图通过、越界图报 off_palette/字体/字号/线宽、缺图报 partial、产出 result.json）。
 11. ☐ `result.json` 含 `output_contract` 全部字段与 `case_id`，产物写入 `/app/output/`。
