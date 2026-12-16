@@ -87,8 +87,36 @@ def foreign_keys(conn, table):
         return []
 
 
+def column_stats(conn, table):
+    """Per-column null + distinct counts (supports field interpretation + candidate keys)."""
+    out = []
+    for c in table_columns(conn, table):
+        name = c["name"]
+        nulls = distinct = None
+        try:
+            nulls = int(conn.execute("SELECT COUNT(*) FROM %s WHERE %s IS NULL" % (table, name)).fetchone()[0])
+            distinct = int(conn.execute("SELECT COUNT(DISTINCT %s) FROM %s" % (name, table)).fetchone()[0])
+        except Exception:
+            pass
+        out.append({"name": name, "null_count": nulls, "distinct_count": distinct})
+    return out
+
+
+def candidate_keys(conn, table, total_rows):
+    """Columns whose distinct count equals the row count = candidate (unique) keys."""
+    if not total_rows:
+        return []
+    return [s["name"] for s in column_stats(conn, table) if s["distinct_count"] == total_rows]
+
+
 def suggest_join_keys(conn, tables):
-    """Shared column names across >=2 tables = candidate join keys (review, don't trust)."""
+    """Shared column names across >=2 tables = candidate join keys (review, don't trust).
+
+    Adds a cardinality hint per table ('unique' vs 'duplicated' vs 'empty') so the
+    '1' side and 'many' side of a one-to-many relationship are explicit — this is the
+    guard against duplicate accumulation when joining a 1-row-per-entity table to a
+    many-rows-per-entity table.
+    """
     name_to_tables = {}
     for t in tables:
         for c in table_columns(conn, t["name"]):
@@ -96,7 +124,21 @@ def suggest_join_keys(conn, tables):
     candidates = []
     for name, ts in name_to_tables.items():
         if len(ts) >= 2 and name.lower().endswith(("id", "_id", "key", "code")):
-            candidates.append({"column": name, "tables": sorted(set(ts))})
+            cardinality = {}
+            for tbl in ts:
+                total = row_count(conn, tbl)
+                distinct = None
+                try:
+                    distinct = conn.execute("SELECT COUNT(DISTINCT %s) FROM %s" % (name, tbl)).fetchone()[0]
+                except Exception:
+                    pass
+                if total == 0:
+                    cardinality[tbl] = "empty"
+                elif distinct is not None and distinct == total:
+                    cardinality[tbl] = "unique"
+                else:
+                    cardinality[tbl] = "duplicated"
+            candidates.append({"column": name, "tables": sorted(set(ts)), "cardinality": cardinality})
     return candidates
 
 
@@ -145,10 +187,13 @@ def main():
     tables = list_tables(conn)
     schema = {"db_sha256": sha256(args.db), "tables": []}
     for t in tables:
+        rows = row_count(conn, t["name"])
         schema["tables"].append({
             "name": t["name"], "type": t["type"],
-            "row_count": row_count(conn, t["name"]),
+            "row_count": rows,
             "columns": table_columns(conn, t["name"]),
+            "column_stats": column_stats(conn, t["name"]),
+            "candidate_keys": candidate_keys(conn, t["name"], rows),
             "foreign_keys": foreign_keys(conn, t["name"]),
         })
     schema["suggested_join_keys"] = suggest_join_keys(conn, tables)
@@ -158,7 +203,7 @@ def main():
 
     queries = []
     if args.queries and os.path.exists(args.queries):
-        with open(args.queries, "r", encoding="utf-8") as f:
+        with open(args.queries, "r", encoding="utf-8-sig") as f:
             loaded = json.load(f)
         if isinstance(loaded, list):
             queries = loaded
