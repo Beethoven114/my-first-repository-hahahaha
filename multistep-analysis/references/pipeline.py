@@ -169,6 +169,15 @@ def svg_boxplot(values, title, path, width=360, height=260, ylabel="value"):
     return path
 
 
+def _approx_eq(a, b, tol=1e-9):
+    if a is None or b is None:
+        return a is None and b is None
+    try:
+        return abs(float(a) - float(b)) <= tol
+    except (TypeError, ValueError):
+        return a == b
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -200,9 +209,34 @@ def main():
     df, enc = read_table(args.input)
     raw_path = os.path.join(art, "raw_snapshot.csv")
     df.to_csv(raw_path, index=False, encoding="utf-8-sig")
+
+    # 统计口径锁定 (caliber lock): freeze the resolved analysis口径 up front, then
+    # every step references this same version — a step may not silently change a
+    # threshold/method/aggregation mid-run; if it does, it must write a `changes`
+    # entry. The caliber file itself is hashed so later drift can be detected.
+    caliber = {
+        "input_file": os.path.basename(args.input),
+        "input_sha256": in_sha,
+        "group": args.group,
+        "value": args.value,
+        "numeric_frac_threshold": 0.5,
+        "missing_rule": "mark_only_never_impute",
+        "outlier_rule": "iqr_flag_only (Q1-1.5*IQR, Q3+1.5*IQR)",
+        "dedupe_rule": "primary_key_from_dict (none configured -> no dedupe)",
+        "group_test": "welch (2 groups, scipy) / descriptive-only fallback",
+        "plot_kind": "svg_histogram + svg_boxplot",
+        "report_source": "statistics.json + plot_manifest.json",
+        "seed": 0,
+    }
+    caliber_path = os.path.join(art, "caliber.json")
+    with open(caliber_path, "w", encoding="utf-8") as f:
+        json.dump(caliber, f, ensure_ascii=False, indent=2)
+    caliber_version = sha256(caliber_path)
+
     record("1_import", "数据导入",
            {"file": os.path.basename(args.input), "sha256": in_sha},
-           {"encoding": enc, "dtype": "str", "keep_default_na": False},
+           {"encoding": enc, "dtype": "str", "keep_default_na": False,
+            "caliber_version": caliber_version},
            {"rows": int(len(df)), "cols": int(len(df.columns)),
             "columns": list(df.columns),
             **artifact("raw_snapshot.csv", raw_path)})
@@ -335,7 +369,12 @@ def main():
            {"n_plots": len(produced), **artifact("plot_manifest.json", plot_manifest)})
 
     # ---- Step 6: report ----------------------------------------------------
-    md = ["# Analysis Report", "", "## Descriptive statistics", "",
+    md = ["# Analysis Report", "",
+          "## 口径说明", "",
+          "- 清洗规则: 缺失只标不填；异常值 IQR 标注（<Q1-1.5·IQR 或 >Q3+1.5·IQR）",
+          "- 统计方法: 描述统计 n/mean/std(ddof=1)/median/min/q1/q3/max；分组比较按前提选 Welch/描述",
+          "- 口径锁定与版本链: 见 ledger.json 各步 rules 字段与 consistency.drift", "",
+          "## Descriptive statistics", "",
           "| field | n | missing | mean | std | median | min | q1 | q3 | max |",
           "|---|---|---|---|---|---|---|---|---|---|"]
     for r in desc:
@@ -346,41 +385,90 @@ def main():
     with open(report_path, "w", encoding="utf-8") as f:
         f.write("\n".join(md) + "\n")
     record("6_report", "报告生成",
-           {"artifact": "plot_manifest.json", "version": sha256(plot_manifest),
-            "also": "statistics.json"},
+           {"artifact": "statistics.json", "version": sha256(stats_path),
+            "deps": [{"artifact": "plot_manifest.json", "version": sha256(plot_manifest)},
+                     {"artifact": "statistics.json", "version": sha256(stats_path)}]},
            {"source": "statistics.json + plot_manifest.json"},
            {"report_numeric_fields": len(desc), **artifact("report.md", report_path)})
 
     # ---- Step 7: end-to-end consistency -----------------------------------
-    # Recompute a sample number from cleaned.csv and compare to statistics.json.
+    # Recompute EVERY descriptive number from cleaned.csv and compare to
+    # statistics.json (report.md is generated from statistics.json, so this
+    # closes the whole report -> statistics -> data loop, not just one field).
     checks = []
     ok = True
+    for r in desc:
+        field = r["field"]
+        if field not in df.columns:
+            checks.append({"field": field, "check": "field_present", "match": False,
+                           "detail": "field missing from cleaned.csv"})
+            ok = False
+            continue
+        vals = df[field].map(parse_number).dropna().astype(float)
+        vals = vals[np.isfinite(vals)]
+        recomputed = {
+            "n": int(vals.size),
+            "missing": int(df[field].map(parse_number).isna().sum()),
+            "mean": float(round(vals.mean(), 6)) if vals.size else None,
+            "std": float(round(vals.std(ddof=1), 6)) if vals.size > 1 else None,
+            "median": float(round(float(np.median(vals)), 6)) if vals.size else None,
+            "min": float(round(float(vals.min()), 6)) if vals.size else None,
+            "q1": float(round(float(np.percentile(vals, 25)), 6)) if vals.size else None,
+            "q3": float(round(float(np.percentile(vals, 75)), 6)) if vals.size else None,
+            "max": float(round(float(vals.max()), 6)) if vals.size else None,
+        }
+        for key in ("n", "missing", "mean", "std", "median", "min", "q1", "q3", "max"):
+            reported = r.get(key)
+            rec = recomputed[key]
+            if not _approx_eq(reported, rec):
+                checks.append({"field": field, "check": key,
+                               "report_value": reported, "recomputed_value": rec, "match": False})
+                ok = False
     if desc:
-        first = desc[0]["field"]
-        recalc = df[first].map(parse_number).dropna().astype(float)
-        recalc = recalc[np.isfinite(recalc)]
-        mean_clean = float(round(recalc.mean(), 6)) if recalc.size else None
-        mean_stats = desc[0]["mean"]
-        match = (mean_clean is None and mean_stats is None) or (mean_clean is not None and abs(mean_clean - mean_stats) < 1e-9)
-        checks.append({"check": "report_mean == cleaned_table_mean",
-                       "field": first, "report_value": mean_stats, "recomputed_value": mean_clean,
-                       "match": bool(match)})
-        ok = ok and match
-    # drift check: every step's input version equals the producer step's output version
+        checks.append({"check": "all_fields_all_metrics", "match": bool(ok), "n_fields": len(desc)})
+
+    # drift check: each step's declared input artifacts must match the version
+    # actually produced by the producing step (locates WHERE the chain broke).
+    produced = {}
+    for step in ledger["steps"]:
+        res = step.get("result", {})
+        if res.get("artifact") and res.get("version"):
+            produced[res["artifact"]] = {"step": step["step_id"], "version": res["version"]}
     drift = []
-    for i in range(1, len(ledger["steps"])):
-        inp = ledger["steps"][i].get("input", {})
-        prev = ledger["steps"][i - 1].get("result", {})
-        iv = inp.get("version")
-        pv = prev.get("version")
-        if iv and pv and iv != pv:
-            drift.append({"between": [ledger["steps"][i - 1]["step_id"], ledger["steps"][i]["step_id"]],
-                          "input_version": iv, "producer_version": pv})
-    consistency = {"report_matches_data": bool(ok), "checks": checks, "drift": drift}
+    for step in ledger["steps"]:
+        inp = step.get("input", {})
+        deps = [inp] if inp.get("artifact") else []
+        deps += inp.get("deps", [])
+        for dep in deps:
+            name = dep.get("artifact")
+            if name and name in produced:
+                pv = produced[name]["version"]
+                dv = dep.get("version")
+                if dv and pv and dv != pv:
+                    drift.append({"step": step["step_id"], "depends_on": name,
+                                  "declared_version": dv,
+                                  "producer": produced[name]["step"], "producer_version": pv})
+    # 口径锁定核对: caliber.json must still hash to the frozen version; a mutation
+    # anywhere in the run would surface here as drift (locates the口径 change).
+    if os.path.exists(caliber_path):
+        cal_hash_now = sha256(caliber_path)
+        if cal_hash_now != caliber_version:
+            drift.append({"step": "caliber_lock", "depends_on": "caliber.json",
+                          "declared_version": caliber_version,
+                          "producer": "1_import", "producer_version": cal_hash_now})
+
+    consistency = {"report_matches_data": bool(ok), "checks": checks, "drift": drift,
+                   "n_fields_checked": len(desc),
+                   "caliber_locked": bool(caliber_version == sha256(caliber_path)),
+                   "caliber_version": caliber_version}
     cons_path = os.path.join(args.out, "consistency.json")
     with open(cons_path, "w", encoding="utf-8") as f:
         json.dump(consistency, f, ensure_ascii=False, indent=2)
 
+    for step in ledger["steps"]:
+        step["caliber_version"] = caliber_version
+    ledger["caliber"] = caliber
+    ledger["caliber_version"] = caliber_version
     ledger["consistency"] = consistency
     ledger["versions"] = {"pandas": pd.__version__, "numpy": np.__version__,
                           "python": sys.version.split()[0], "has_scipy": HAS_SCIPY, "has_matplotlib": HAS_MPL}
