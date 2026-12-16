@@ -29,4 +29,4 @@
 - **导出一致**：基础 Agent 导出后字体替换/图片丢失无预警；本 Skill 强制真实 PDF/PNG 预览并逐页核对，差异记录在案。
 - **可复跑**：`adapt_template.py` 确定性实现（模板套用 + 溢出/批量一致性校验），输出 `validate_report.json` 供他人复跑核对。
 
-**验证方式**：`references/adapt_template.py` 已本地实测通过（源稿 3 页套入模板、单母版、字体一致、无溢出，标题/正文/备注正确写入对应占位符），详见脚本 `adapt`/`validate`/`render` 三个子命令。
+**验证方式**：`references/adapt_template.py` 已本地实测通过（源稿 3 页套入模板、单母版、字体一致、无溢出，标题/正文/备注正确写入对应占位符），`adapt`/`result` 产出并校验 result.json（七字段 + evidence 字段 + confidence 枚举），`render` 无 soffice 时降级 render_report `status=degraded`（exit 0）并提示 office_render；详见脚本 `adapt`/`validate`/`render`/`result` 四个子命令。
