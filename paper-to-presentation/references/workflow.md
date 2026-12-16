@@ -80,10 +80,19 @@ title(标题) → hook(抛出问题) → problem(缺口+目标) → method(做�
 
 - 数字、单位、方法名、结论表述**逐字照抄原文**；不取整（4.2 不写「约 4」）、不换单位（mg/L 不写 μg/mL）、不改写（"improved" 不写成 "大幅提升"）。
 - 缩写首次出现给全称，页面只放缩写时与论文一致。
+- **改写只改表达不改事实**：删从句/连词/修饰、长句拆短语可以，改数字/单位/方法名/结论表述不行；每处表达改写记 `changes`（from→to→reason）。
+- 交付前逐页把页面数字/单位/方法名与论文原句逐字比对，不一致即改或标 `uncertainty`（核对表见下表）。
+
+| 对象 | 允许 | 禁止 |
+|---|---|---|
+| 数字 | 逐字照抄有效位（4.2、2.10） | 取整、改写有效位、「约/大约」 |
+| 单位 | 原单位原大小写（mg/L、°C） | 换单位、丢大小写、丢 ±/°C |
+| 方法名/术语 | 与论文一致，缩写首现全称 | 自行改名、混用缩写 |
+| 结论表述 | 保留限定语（范围/条件/置信度） | 把「in X」扩成普适、把 medium 写成确定 |
 
 ### C.4 全来源与页级不确定（隐藏案例关键）
 
-1. **全来源（硬性）**：除 title/hook 外，每个内容页至少一条 `source_ref`（论文图/表/章节/页码），页脚证据回链「location | quote」非空；无来源的内容页判不合格。
+1. **页级 source_ref 三字段（硬性）**：除 title/hook/backup 外，每个内容页必须同时带 `source_ref`（论文图/表/章节/页码）、`source_quote`（论文**原句**简短 quote）、`source_confidence`（high|medium|low）三字段；脚本 `validate` 缺一判失败。缺来源的页显式标「[无来源]」，不臆造页码。
 2. **页级不确定**：`confidence` 在页级体现；`uncertainty` 按「页号 + 事项」记录（如 `{"slide": 4, "item": "图 3 为位图未重绘", "reason": "仅原图引用"}`），不只写全局。
 3. **页内标注**：low/medium 结论在页面显式标「[未验证]」「[OCR 不确定]」「[材料冲突]」；high 直引可不标注。
 
@@ -96,6 +105,8 @@ title(标题) → hook(抛出问题) → problem(缺口+目标) → method(做�
 2. **强调点**：本页最该记住的一个数字/结论。
 3. **条件/限制**：结论成立的前提、数据范围、置信度、caveat。
 4. **被问到时**：去看论文哪页/哪图/哪个补充材料。
+
+**结构化形式（脚本逐字段校验）**：`speaker_note` 可用对象 `{"transition","emphasis","conditions","followup"}`，脚本 `validate` 逐字段查非空，缺一判失败；用字符串时脚本检测「是否等于 bullets 拼接（重复页面）」。
 
 ---
 
@@ -128,8 +139,9 @@ title(标题) → hook(抛出问题) → problem(缺口+目标) → method(做�
 ## F. 渲染核对
 
 1. 必出真实预览：`office_render` 逐页 PNG + `office_convert` 出 PDF（或 soffice）。
-2. 逐页核对：溢出/裁切、图表变形、字体替换、页序一致、导出与 pptx 一致。
+2. 逐页核对：溢出/裁切、图表变形、字体替换、项目符号、页序一致、导出与 pptx 一致。
 3. 渲染失败 → `partial` + `limits`「视觉检查未完成」，保留 pptx 与脚本校验结果。
+4. **render 降级（明确不误报）**：`build_deck.py render` 无 soffice 时写 `render_report.json` `{status: degraded, degraded: true, reason}` 并 exit 0，提示改用 `office_render`+`office_convert`；仅 soffice 存在但转换失败才 exit 1（`status=failed`）。
 
 ---
 
@@ -142,3 +154,14 @@ title(标题) → hook(抛出问题) → problem(缺口+目标) → method(做�
 3. **长标题/多图/大表适配**：长标题截断到主张句或分两级；多图并排等比缩放、坐标轴/图例可读；大表只上关键行并注明「完整表见论文」。
 4. **页脚/页码/标题位置/留白整册一致**；页码/日期占位符按模板规则填充。
 5. 套用模板后**逐页核对**：内容仍在正确占位符、主题未被源稿旧样式覆盖、无溢出。
+
+---
+
+## H. result.json 脚本产出与校验（第二轮）
+
+`build_deck.py build` 与 `build_deck.py result` 均产出并校验 `result.json`：
+
+1. **七字段**：`case_id`（deck/meta）、`status`（success/partial/unable/refused）、`main_result`（deck_file/audience/time_minutes/outline/render/render_check）、`evidence`（逐页聚合，无 evidence 由 source_ref 三字段合成）、`uncertainty`/`changes`/`limits`（deck.meta 或 `--meta meta.json`）。
+2. **status 推导**：无页=unable；`validate` 有 issues 或 render 降级=partial；否则 success。
+3. **output_contract 镜像**：deck.meta/meta.json 提供 `output_contract` 时其字段名 `setdefault` 进 result.json。
+4. **check_result 校验**：七字段齐全、status/confidence 枚举、case_id 非空、evidence 逐条 claim/location/quote/confidence、uncertainty/changes 为 list、limits 为 string。
