@@ -14,21 +14,33 @@ writes a render manifest listing the pages that still need a real PDF/PNG previe
 Design invariants (mirror SKILL.md):
   1. One claim per slide (a single sentence; bullets only support it).
   2. Every slide has a speaker note; notes explain, never repeat bullets verbatim.
-  3. Every slide has >=1 evidence entry (claim -> location -> quote -> confidence).
+     A note may be a plain string OR a 4-element object
+     {transition, emphasis, conditions, followup} — the object form is validated
+     field-by-field (round 2: 过渡/强调/条件限制/被问时 per-page).
+  3. Every content slide (non title/hook/backup/…) carries a page-level
+     source_ref + source_quote + source_confidence (页码/图表/章节 + 原文简短
+     quote + confidence); missing → hard issue, never silently fabricated.
   4. Numbers/units/labels are copied verbatim from the source; the builder never
      invents them (it only formats what the deck spec already contains).
   5. Deterministic: same deck.json -> same layout (fixed positions/sizes/fonts).
   6. Mainline coverage: the deck must trace question -> method -> result -> limit.
+  7. The script produces AND validates result.json (case_id/status/main_result/
+     evidence/uncertainty/changes/limits) for every build (round 2 contract).
 
 Usage:
-  python build_deck.py build   --deck deck.json --pptx out.pptx [--outdir dir]
+  python build_deck.py build    --deck deck.json --pptx out.pptx [--outdir dir]
   python build_deck.py validate --deck deck.json --pptx out.pptx [--outdir dir]
   python build_deck.py render   --pptx out.pptx [--outdir dir]   # needs soffice
+  python build_deck.py result   --deck deck.json --pptx out.pptx --result result.json \
+                                 [--render render_report.json] [--meta meta.json] [--outdir dir]
 
 Outputs (all UTF-8 text unless noted):
   <deck>.pptx           editable presentation (binary, runtime artifact)
   validate_report.json  machine-readable validation result (incl. mainline check)
-  render_manifest.json  pages needing PDF/PNG preview + suggested tool
+  render_manifest.json  pages needing PDF/PNG preview + suggested tool + checklist
+  result.json           assembled result (case_id/status/main_result/evidence/
+                        uncertainty/changes/limits), re-checked by check_result
+  render_report.json    produced by `render`: status success|degraded|failed
   <deck>.pdf            only produced by `render` when soffice is available
 """
 import argparse
@@ -85,6 +97,12 @@ ACCENT = RGBColor(0x1F, 0x4E, 0x79)
 DARK = RGBColor(0x22, 0x22, 0x22)
 GRAY = RGBColor(0x66, 0x66, 0x66)
 
+# ---- result.json contract (round 2) -------------------------------------------
+RESULT_KEYS = ("case_id", "status", "main_result", "evidence",
+               "uncertainty", "changes", "limits")
+STATUS_ENUM = {"success", "partial", "unable", "refused"}
+CONFIDENCE_ENUM = {"high", "medium", "low"}
+
 
 def _set_font(run, size, bold=False, italic=False, color=DARK):
     run.font.size = Pt(size)
@@ -134,6 +152,32 @@ def _budget_check(deck, slides):
     return warnings
 
 
+def _note_to_text(note):
+    """Render a speaker_note (str OR 4-element dict) to a single string."""
+    if isinstance(note, dict):
+        return "\n".join(
+            "%s: %s" % (label, (note.get(k) or "").strip())
+            for label, k in (("过渡", "transition"), ("强调", "emphasis"),
+                             ("条件", "conditions"), ("被问", "followup"))
+        )
+    return (note or "").strip()
+
+
+def _check_speaker_note(note, bullets):
+    """Four-element speaker-note rule: explain, never repeat bullets verbatim."""
+    problems = []
+    if isinstance(note, dict):
+        for key, label in (("transition", "过渡"), ("emphasis", "强调"),
+                           ("conditions", "条件限制"), ("followup", "被问时")):
+            if not (note.get(key) or "").strip():
+                problems.append("speaker_note missing element '%s'" % label)
+    elif isinstance(note, str):
+        joined = "\n".join(str(b) for b in bullets).strip()
+        if joined and note.strip() == joined:
+            problems.append("speaker note duplicates bullets verbatim")
+    return problems
+
+
 def build(deck_path, pptx_path):
     with open(deck_path, "r", encoding="utf-8-sig") as f:
         deck = json.load(f)
@@ -176,14 +220,23 @@ def build(deck_path, pptx_path):
                 r = p.add_run(); r.text = "\u2022  " + str(b)
                 _set_font(r, BODY_FONT, color=DARK)
 
-        ev_lines = ["%s | %s" % (e.get("location", ""), (e.get("quote") or "").replace("\n", " "))
-                    for e in spec.get("evidence", [])]
-        footer = "证据: " + (" || ".join(ev_lines) if ev_lines else "(缺失)")
+        # page-level evidence footer: prefer the canonical source_ref (页码/图表/
+        # 章节 + quote); only fall back to the evidence array; else mark 无来源.
+        src_ref = (spec.get("source_ref") or "").strip()
+        src_quote = (spec.get("source_quote") or "").strip()
+        if src_ref:
+            footer = "来源: %s" % src_ref
+            if src_quote:
+                footer += " | %s" % src_quote
+        else:
+            ev_lines = ["%s | %s" % (e.get("location", ""), (e.get("quote") or "").replace("\n", " "))
+                        for e in spec.get("evidence", [])]
+            footer = "证据: " + (" || ".join(ev_lines) if ev_lines else "[无来源]")
         tb, tf = _add_textbox(slide, FOOTER_BOX)
         r = tf.paragraphs[0].add_run(); r.text = footer
         _set_font(r, FOOTER_FONT, color=GRAY)
 
-        note = (spec.get("speaker_note") or "").strip()
+        note = _note_to_text(spec.get("speaker_note"))
         if note:
             slide.notes_slide.notes_text_frame.text = note
 
@@ -237,7 +290,7 @@ def validate(deck_path, pptx_path):
         title = (spec.get("title") or "").strip()
         claim = (spec.get("claim") or "").strip()
         bullets = spec.get("bullets") or []
-        note = (spec.get("speaker_note") or "").strip()
+        note = spec.get("speaker_note")
         ev = spec.get("evidence") or []
         figures = spec.get("figures") or []
         role = (spec.get("role") or "").strip()
@@ -253,14 +306,30 @@ def validate(deck_path, pptx_path):
         for b in bullets:
             if len(str(b)) > MAX_BULLET_CHARS:
                 problems.append("bullet too long: %.40s..." % str(b))
-        if not note:
+        if not _note_to_text(note):
             problems.append("missing speaker note")
-        if not ev and role not in NO_EVIDENCE_ROLES:
-            problems.append("missing evidence")
+        else:
+            problems.extend(_check_speaker_note(note, bullets))
+
+        # page-level evidence mapping (round 2, HARD for content pages):
+        # source_ref = 页码/图表/章节, source_quote = 原文简短 quote,
+        # source_confidence = high|medium|low. Missing is a failure, never silent.
+        src_ref = (spec.get("source_ref") or "").strip()
+        src_quote = (spec.get("source_quote") or "").strip()
+        src_conf = (spec.get("source_confidence") or "").strip()
+        if role not in NO_EVIDENCE_ROLES:
+            if not src_ref:
+                problems.append("missing source_ref (page-level 页码/图表/章节)")
+            if not src_quote:
+                problems.append("missing source_quote (原文简短 quote)")
+            if src_conf not in CONFIDENCE_ENUM:
+                problems.append("invalid source_confidence '%s' (expect high|medium|low)" % src_conf)
         for e in ev:
             for k in ("claim", "location", "quote", "confidence"):
                 if not e.get(k):
                     problems.append("evidence missing field '%s'" % k)
+            if e.get("confidence") not in CONFIDENCE_ENUM:
+                problems.append("evidence confidence invalid: %r" % e.get("confidence"))
         for f in figures:
             p = f.get("path")
             if p and not os.path.exists(p):
@@ -311,20 +380,139 @@ def render_manifest(pptx_path, outdir):
             "Call office_render on each slide (PNG) and office_convert format=pdf (PDF); "
             "or run: soffice --headless --convert-to pdf --outdir <outdir> <pptx>"
         ),
+        "render_checklist": [
+            "逐页：文字未溢出/被裁出占位符或文本框",
+            "逐页：图表等比缩放未拉伸变形，坐标轴/图例可读",
+            "逐页：项目符号/特殊字符未变成 tofu/方框",
+            "逐页：字体与模板声明一致，无缺失回退替换",
+            "逐页：页脚/页码/标题位置与留白整册一致",
+            "导出页序 == pptx 页序（无跳页/重排）",
+            "备注在 pptx 中保留（讲稿不随 PDF 导出，但源文件须可查）",
+        ],
         "note": "Rendering is a runtime step; the pptx is the editable source of truth.",
     }
 
 
 def try_render(pptx_path, outdir):
+    """Return render_report dict. Degradation (no soffice) is explicit, not a crash."""
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
-        return None, "soffice not found; use office_render/office_convert at runtime"
+        return {"pdf": None, "status": "degraded", "degraded": True,
+                "reason": "soffice not found; use office_render (PNG per slide) + office_convert (PDF) at runtime"}
     os.makedirs(outdir, exist_ok=True)
-    r = subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", outdir, pptx_path],
-                       capture_output=True, text=True, timeout=180)
+    try:
+        r = subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", outdir, pptx_path],
+                           capture_output=True, text=True, timeout=180)
+    except Exception as exc:
+        return {"pdf": None, "status": "failed", "degraded": False,
+                "reason": "soffice invocation failed: %s" % exc}
     if r.returncode != 0:
-        return None, "soffice failed: %s" % (r.stderr or r.stdout or "unknown error")
-    return os.path.join(outdir, os.path.splitext(os.path.basename(pptx_path))[0] + ".pdf"), "ok"
+        return {"pdf": None, "status": "failed", "degraded": False,
+                "reason": "soffice failed: %s" % (r.stderr or r.stdout or "unknown error")}
+    return {"pdf": os.path.join(outdir, os.path.splitext(os.path.basename(pptx_path))[0] + ".pdf"),
+            "status": "success", "degraded": False, "reason": ""}
+
+
+# ---- result.json assembly + validation (round 2 contract) ----------------------
+def _outline(slides):
+    return [
+        {
+            "index": s.get("index", i + 1),
+            "role": s.get("role"),
+            "claim": s.get("claim"),
+            "source_ref": s.get("source_ref"),
+            "figures": [f.get("source_ref") for f in s.get("figures", []) if f.get("source_ref")],
+        }
+        for i, s in enumerate(slides)
+    ]
+
+
+def _collect_evidence(slides):
+    evidence = []
+    for s in slides:
+        own = s.get("evidence") or []
+        if own:
+            for e in own:
+                evidence.append(e)
+        elif s.get("source_ref"):
+            evidence.append({
+                "claim": (s.get("claim") or s.get("title") or "").strip(),
+                "location": s.get("source_ref", ""),
+                "quote": s.get("source_quote", ""),
+                "confidence": s.get("source_confidence", "medium"),
+            })
+    return evidence
+
+
+def build_result(deck, pptx_path, validation, manifest, render_info):
+    meta = deck.get("meta") or {}
+    slides = deck.get("slides", [])
+    case_id = deck.get("case_id") or meta.get("case_id") or "unknown"
+    status = "success"
+    if not slides:
+        status = "unable"
+    elif validation.get("issues"):
+        status = "partial"
+    elif render_info and render_info.get("status") == "degraded":
+        status = "partial"
+    main_result = {
+        "deck_file": os.path.basename(pptx_path),
+        "slide_count": len(slides),
+        "render": {
+            "pdf": (render_info or {}).get("pdf"),
+            "png": manifest.get("required_previews", [])[1:],
+            "status": (render_info or {}).get("status", "pending"),
+        },
+        "outline": _outline(slides),
+        "render_check": {"passed": validation.get("passed"), "issues": validation.get("issues")},
+    }
+    result = {
+        "case_id": case_id,
+        "status": status,
+        "main_result": main_result,
+        "evidence": _collect_evidence(slides),
+        "uncertainty": meta.get("uncertainty", []),
+        "changes": meta.get("changes", []),
+        "limits": (render_info or {}).get("reason", "") or meta.get("limits", ""),
+    }
+    # mirror output_contract fields (best-effort: names present, values to be filled)
+    oc = deck.get("output_contract") or meta.get("output_contract")
+    if isinstance(oc, dict):
+        for k in oc:
+            result.setdefault(k, None)
+    return result
+
+
+def check_result(result):
+    issues = []
+    for k in RESULT_KEYS:
+        if k not in result:
+            issues.append("missing key '%s'" % k)
+    if result.get("status") not in STATUS_ENUM:
+        issues.append("bad status: %r" % result.get("status"))
+    if not result.get("case_id"):
+        issues.append("empty case_id")
+    for i, e in enumerate(result.get("evidence") or []):
+        for k in ("claim", "location", "quote", "confidence"):
+            if not e.get(k):
+                issues.append("evidence[%d] missing '%s'" % (i, k))
+        if e.get("confidence") not in CONFIDENCE_ENUM:
+            issues.append("evidence[%d] bad confidence %r" % (i, e.get("confidence")))
+    for k in ("uncertainty", "changes"):
+        if not isinstance(result.get(k), list):
+            issues.append("'%s' must be a list" % k)
+    if not isinstance(result.get("limits"), str):
+        issues.append("'limits' must be a string")
+    return issues
+
+
+def _merge_meta(deck, extra):
+    for k in ("uncertainty", "changes", "limits", "output_contract"):
+        if k in extra:
+            deck.setdefault("meta", {})[k] = extra[k]
+    if extra.get("case_id"):
+        deck["case_id"] = extra["case_id"]
+    return deck
 
 
 def main():
@@ -333,29 +521,61 @@ def main():
     b = sub.add_parser("build"); b.add_argument("--deck", required=True); b.add_argument("--pptx", required=True); b.add_argument("--outdir", default=None)
     v = sub.add_parser("validate"); v.add_argument("--deck", required=True); v.add_argument("--pptx", required=True); v.add_argument("--outdir", default=None)
     rd = sub.add_parser("render"); rd.add_argument("--pptx", required=True); rd.add_argument("--outdir", default=None)
+    rs = sub.add_parser("result"); rs.add_argument("--deck", required=True); rs.add_argument("--pptx", required=True)
+    rs.add_argument("--result", default=None); rs.add_argument("--render", default=None); rs.add_argument("--meta", default=None); rs.add_argument("--outdir", default=None)
     args = ap.parse_args()
     outdir = args.outdir or os.path.dirname(args.pptx) or "."
 
     if args.cmd == "build":
         os.makedirs(outdir, exist_ok=True)
-        build(args.deck, args.pptx)
+        deck = build(args.deck, args.pptx)
         report = validate(args.deck, args.pptx)
         manifest = render_manifest(args.pptx, outdir)
+        render_info = {"pdf": None, "status": "pending", "degraded": False,
+                       "reason": "render pending; run `render` or office_render/office_convert"}
+        result = build_result(deck, args.pptx, report, manifest, render_info)
         with open(os.path.join(outdir, "validate_report.json"), "w", encoding="utf-8") as f:
             json.dump(report, f, ensure_ascii=False, indent=2)
         with open(os.path.join(outdir, "render_manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, ensure_ascii=False, indent=2)
-        print(json.dumps({"built": args.pptx, "validation": report, "render_manifest": manifest}, ensure_ascii=False, indent=2))
+        with open(os.path.join(outdir, "result.json"), "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        print(json.dumps({"built": args.pptx, "validation": report, "render_manifest": manifest,
+                          "result": os.path.join(outdir, "result.json"),
+                          "result_check": check_result(result)}, ensure_ascii=False, indent=2))
     elif args.cmd == "validate":
         report = validate(args.deck, args.pptx)
         with open(os.path.join(outdir, "validate_report.json"), "w", encoding="utf-8") as f:
             json.dump(report, f, ensure_ascii=False, indent=2)
         print(json.dumps(report, ensure_ascii=False, indent=2))
     elif args.cmd == "render":
-        pdf, msg = try_render(args.pptx, outdir)
-        print(json.dumps({"pdf": pdf, "message": msg}, ensure_ascii=False, indent=2))
-        if pdf is None:
+        os.makedirs(outdir, exist_ok=True)
+        info = try_render(args.pptx, outdir)
+        with open(os.path.join(outdir, "render_report.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False, indent=2)
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        if info["status"] == "failed":
             sys.exit(1)
+        # "degraded" (no soffice) is an expected, handled fallback -> exit 0
+    elif args.cmd == "result":
+        os.makedirs(outdir, exist_ok=True)
+        with open(args.deck, "r", encoding="utf-8-sig") as f:
+            deck = json.load(f)
+        if args.meta and os.path.exists(args.meta):
+            with open(args.meta, "r", encoding="utf-8-sig") as f:
+                deck = _merge_meta(deck, json.load(f))
+        report = validate(args.deck, args.pptx)
+        manifest = render_manifest(args.pptx, outdir)
+        render_info = {"pdf": None, "status": "pending", "degraded": False, "reason": ""}
+        if args.render and os.path.exists(args.render):
+            with open(args.render, "r", encoding="utf-8") as f:
+                render_info = json.load(f)
+        result = build_result(deck, args.pptx, report, manifest, render_info)
+        result_path = args.result or os.path.join(outdir, "result.json")
+        with open(result_path, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        print(json.dumps({"result": result_path, "result_check": check_result(result)},
+                         ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
