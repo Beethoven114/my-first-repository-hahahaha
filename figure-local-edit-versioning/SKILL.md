@@ -52,8 +52,9 @@ description: "当用户需要只修改科研图稿中的某一部分（某对象
 
 **脚本（确定性局部修改 + 版本保护）**
 ```
-python version_edit.py <base.svg> <edit.json> <versions_dir> [--base N]
+python version_edit.py <base.svg> <edit.json> <versions_dir> [--base N] [--case-id <id>]
 ```
+产出 `versions/vN/figure.svg` + `versions.json` + `versions/vN/diff.json` + `result.json` 骨架；保护核对不过退出码 3，不产出新版本。
 
 ---
 
@@ -64,13 +65,15 @@ python version_edit.py <base.svg> <edit.json> <versions_dir> [--base N]
 ### 第 1 步 — 确认底图版本与修改边界
 
 1. 读 `/input/case.json`、`/input/task.md`，记下 `case_id`、本轮基于哪一版底图、改哪个元素、怎么改、保护哪些区域。
-2. 从 `versions.json` 找到对应底图文件（无记录则当前图 = v0）。
-3. **只改一个目标**：颜色（fill/stroke）、材质/素材（替换 `<image>`/`<use>` href）、形状属性（rx/ry/stroke-width/opacity）。
+2. 从 `versions.json` 找到对应底图文件（无记录则当前图 = v0）。**每轮显式确定 base**：不指定 `--base` 取最新版；指定 `--base N` 则从第 N 版派生（前 N 版已确认修改完整继承，N 版之后不继承）——版本依赖规则见 `references/versioning-workflow.md` C 节。
+3. **只改一个目标、只改指定属性**：颜色（fill/stroke）、材质/素材（替换 `<image>`/`<use>` href）、形状属性（rx/ry/stroke-width/opacity）。
+4. **不捏造原图不存在细节**：只落实 `edit` 明确给的修改，不自行「补全/美化」出原图没有的内容。
 
-### 第 2 步 — 定位目标、快照保护范围
+### 第 2 步 — 定位目标、精确保护范围并快照
 
 1. 按元素 `id` 定位目标；找不到 → `status=unable`，不猜。
-2. 对保护范围内的每个元素**序列化快照**（字节级），供改后比对。
+2. **保护范围分三类**：`target`（唯一可改，只改指定属性）、`protected`（显式保护，改后逐字节核对）、`其他元素`（未列出者默认同样不得改动）。`protected` 未给时采用「默认保护非目标元素」并在 `limits` 说明——规则见 `references/versioning-workflow.md` B 节。
+3. 对保护范围内每个元素**序列化快照**（字节级：颜色/形状/素材/文字/层级全覆盖），供改后比对。
 
 ### 第 3 步 — 应用修改（只改目标）
 
@@ -85,8 +88,8 @@ python version_edit.py <base.svg> <edit.json> <versions_dir> [--base N]
 ### 第 5 步 — 落版本、写 diff 与记录
 
 1. 新版本号 = 上一版 +1，写 `versions/vN/figure.svg`；`base` 记本轮底图版本。
-2. 写 `versions/vN/diff.json`（目标元素 before/after + protected_verified）。
-3. 更新 `versions.json` 版本链；写 `/app/output/result.json`：`evidence` 每条修改给 `{claim, location(元素 id), quote(属性值), confidence}`；`changes` 记 from→to→reason；`limits` 记限制。
+2. 写 `versions/vN/diff.json`（目标元素 before/after + protected_verified）；`before` 为 null 表示原无该属性，如实记录。
+3. 更新 `versions.json` 版本链；脚本同步产出 `result.json` 骨架（`main_result.diff`、`evidence`、`changes` from→to→reason 与 diff 一致）。写 `/app/output/result.json`：在骨架基础上补 `case_id` 与 `output_contract` 全部字段；`evidence` 每条修改给 `{claim, location(元素 id), quote(属性值), confidence}`；`limits` 记限制。
 
 ### 第 6 步 — 回退与续改
 
@@ -131,10 +134,12 @@ python version_edit.py <base.svg> <edit.json> <versions_dir> [--base N]
 | 目标元素无法定位 | id 不存在 | `status=unable`，写明缺哪个 id，不猜 |
 | 保护元素被改动 | 保护项前后字节不一致 | 中止（退出码 3），不产出新版本，写明被动项 |
 | 底图版本不存在 | `--base N` 无对应版本 | 报错退出码 2，提示可用版本 |
-| 保护范围未说明 | 无 protected 列表 | 至少保护非目标元素，`limits` 说明默认保护策略 |
+| 保护范围未说明 | 无 protected 列表 | 采用「默认保护非目标元素」并 `limits` 说明；脚本保证非目标字节不变 |
 | 位图无分层 | PNG 且无法精确局部重绘 | 视觉局部重绘，标 `confidence=medium/low`；仍失败 `unable` |
 | 材质素材缺失 | 替换素材路径不存在 | 报错，不产出半成品 |
 | 版本链中断 | versions.json 缺失但存在版本目录 | 以现有文件重建 v0，`limits` 说明 |
+| 修改说明含糊 | 未明确改哪个属性/改成什么 | 只落实明确部分，`uncertainty` 记录未明确项，不脑补细节 |
+| 要求凭空恢复细节 | 输入要求改出原图不存在的实验细节 | 拒绝（`refused`/`partial`），说明原图无此细节，不捏造 |
 
 任何失败写清**原因 + 可人工接管位置**；宁可 `partial` 不硬凑 `success`；保护核对不过绝不产出。
 
@@ -176,13 +181,14 @@ python version_edit.py <base.svg> <edit.json> <versions_dir> [--base N]
 ## 8. 自检清单（提交前逐项自查）
 
 1. ☐ YAML 头部合法，`description` 含触发词；正文含全部 8 章节。
-2. ☐ 每轮基于指定底图版本，未选错底图。
-3. ☐ 只改指定目标元素（颜色/材质/形状属性/素材），未顺带改其它。
-4. ☐ 保护范围明确，改后逐字节核对，被动即中止。
-5. ☐ 前几轮已确认修改完整继承（版本链 base 正确）。
+2. ☐ 每轮基于指定底图版本（base 显式），未选错底图；多轮依赖链清晰。
+3. ☐ 只改指定目标元素的指定属性（颜色/材质/形状属性/素材），未顺带改其它。
+4. ☐ 保护范围精确（target/protected/其他元素三类），改后逐字节核对，被动即中止。
+5. ☐ 前几轮已确认修改完整继承（版本链 base 正确）；回退/分叉规则正确。
 6. ☐ 版本号递增、versions.json 记录 version/base/note/changes。
-7. ☐ diff.json 记录目标元素 before/after + protected_verified。
+7. ☐ diff.json 记录目标元素 before/after（before 为 null 如实记）+ protected_verified。
 8. ☐ 支持 `--base N` 回退，任意版本可作后续底图。
-9. ☐ `evidence`/`uncertainty`/`changes`/`limits` 齐全，结论可回定位。
-10. ☐ 脚本本地实测通过（两轮连续修改、保护核对、diff、版本链）。
-11. ☐ `result.json` 含 `output_contract` 全部字段与 `case_id`，产物写入 `/app/output/`。
+9. ☐ `evidence`/`uncertainty`/`changes`/`limits` 齐全，结论可回定位（元素 id/属性）。
+10. ☐ 未凭空捏造/恢复原图不存在的实验细节。
+11. ☐ 脚本本地实测通过（两轮连续修改、保护核对、diff、版本链、`--base` 回退、产出 result.json）。
+12. ☐ `result.json` 含 `output_contract` 全部字段与 `case_id`，产物写入 `/app/output/`。
