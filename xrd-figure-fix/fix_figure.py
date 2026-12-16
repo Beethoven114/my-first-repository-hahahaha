@@ -42,6 +42,13 @@ def q(tag):
     return "{%s}%s" % (SVG_NS, tag)
 
 
+def local_tag(el):
+    """返回元素的本地标签名；注释/处理指令等非元素节点返回 None。"""
+    if not isinstance(el.tag, str):
+        return None
+    return etree.QName(el).localname
+
+
 # --------------------------------------------------------------------------
 # 颜色归一化
 # --------------------------------------------------------------------------
@@ -269,7 +276,7 @@ def _parse_viewbox(root):
 
 def _iter_curve_paths(root):
     for el in root.iter():
-        tag = etree.QName(el).localname
+        tag = local_tag(el)
         if tag in ("path", "polyline", "line"):
             yield el
 
@@ -350,13 +357,14 @@ def rasterize_svg_fallback(svg_path, png_path):
                 draw_path(dd, stroke, sw)
 
     for el in root.iter():
-        if etree.QName(el).localname == "rect":
+        tag = local_tag(el)
+        if tag == "rect":
             x = float(el.get("x") or 0); y = float(el.get("y") or 0)
             rw = float(el.get("width") or 0); rh = float(el.get("height") or 0)
             fill = el.get("fill")
             if fill and fill != "none":
                 d.rectangle([pt(x, y), pt(x + rw, y + rh)], fill=fill)
-        elif etree.QName(el).localname == "text":
+        elif tag == "text":
             x = float(el.get("x") or 0); y = float(el.get("y") or 0)
             txt = elem_text(el)
             if txt:
@@ -428,7 +436,7 @@ def collect_elements(root):
     texts = []
     shapes = []
     for el in root.iter():
-        tag = etree.QName(el).localname
+        tag = local_tag(el)
         if tag == "text":
             texts.append(el)
         elif tag in ("path", "rect", "line", "polyline", "polygon", "circle", "ellipse"):
@@ -550,7 +558,7 @@ def main():
                                            "location": loc, "expected": "%s (%s)" % (best["pos"], best["hkl"]),
                                            "found": text, "fixed": True, "note": "峰位正确，仅 (hkl) 索引修正"})
                             changes.append({"from": text, "to": new_text, "reason": "hkl 索引与 data.json 不符"})
-                    elif abs(float(best["pos"]) - pk["pos"]) <= 0.5:
+                    elif abs(float(best["pos"]) - pk["pos"]) <= 1.5:
                         new_text = text.replace(re.search(r"(\d{1,3}(?:\.\d+)?)", text).group(1),
                                                 _fmt_num(best["pos"], text), 1)
                         set_text(el, new_text)
