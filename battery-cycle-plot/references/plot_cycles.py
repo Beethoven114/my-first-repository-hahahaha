@@ -634,9 +634,59 @@ def main():
     with open(os.path.join(args.outdir, "metrics.json"), "w", encoding="utf-8") as f:
         json.dump(metrics, f, ensure_ascii=False, indent=2)
 
+    # ---- result.json (platform-unified contract) ----
+    case_id = config.get("case_id") or config.get("id") \
+        or os.path.splitext(os.path.basename(args.data))[0]
+    cyc = metrics["cycles"]
+    evidence = []
+    if cyc:
+        first = cyc[0]
+        last = cyc[-1]
+        evidence.append({"claim": "首循环放电比容量 %.3f mAh/g" % first["specific_discharge_mAh_g"]
+                         if first.get("specific_discharge_mAh_g") is not None else
+                         "首循环比容量已计算",
+                         "location": "metrics.json cycles[0]", "quote": str(first),
+                         "confidence": "high"})
+        if last is not first:
+            evidence.append({"claim": "末循环放电比容量 %.3f mAh/g" % last["specific_discharge_mAh_g"]
+                             if last.get("specific_discharge_mAh_g") is not None else
+                             "末循环比容量已计算",
+                             "location": "metrics.json cycles[%d]" % (len(cyc) - 1),
+                             "quote": str(last), "confidence": "high"})
+        if last.get("capacity_retention_pct") is not None:
+            evidence.append({"claim": "末循环容量保持率 %.2f%%" % last["capacity_retention_pct"],
+                             "location": "metrics.json cycles[%d]" % (len(cyc) - 1),
+                             "quote": "%.3f" % last["capacity_retention_pct"], "confidence": "high"})
+    uncertainty = []
+    if metrics.get("missing_cycles"):
+        uncertainty.append("缺失循环（无充放电数据）: %s" % metrics["missing_cycles"])
+    if not cyc:
+        uncertainty.append("未解析到任何有效循环数据")
+    result = {
+        "case_id": case_id,
+        "status": "success" if cyc else "partial",
+        "main_result": {
+            "figure": "figure.svg",
+            "metrics": "metrics.json",
+            "n_cycles": len(cyc),
+            "capacity_type": metrics["capacity_type"],
+            "retention_base": metrics["retention_base"],
+            "coulombic_efficiency_definition": metrics["coulombic_efficiency_definition"],
+            "missing_cycles": metrics["missing_cycles"],
+            "phase_counts": metrics.get("phase_counts"),
+        },
+        "evidence": evidence,
+        "uncertainty": uncertainty,
+        "changes": [],
+        "limits": "" if cyc else "无有效循环数据，需人工核对 CSV 列名与配置口径。",
+    }
+    with open(os.path.join(args.outdir, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+
     print(json.dumps({
         "figure": os.path.join(args.outdir, "figure.svg"),
         "metrics": os.path.join(args.outdir, "metrics.json"),
+        "result": os.path.join(args.outdir, "result.json"),
         "n_cycles": len(metrics["cycles"]),
         "missing_cycles": metrics["missing_cycles"],
     }, ensure_ascii=False, indent=2))
