@@ -22,12 +22,13 @@
 - [ ] 数值/单位/方法名/结论表述与原文一致，未取整、未换单位、未改写事实。
 - [ ] 示意图/位图只标「原图引用」，未当实验数据、未凭空生成曲线。
 - [ ] 每页有证据回链（evidence 非空），`location` 精确到页码/图表/公式编号，`quote` 为原文片段。
-- [ ] 全来源：除 title/hook 外每个内容页至少一条 `source_ref`，页脚回链非空。
+- [ ] 全来源：除 title/hook/backup 外每个内容页**三字段齐备** `source_ref`（页码/图表/章节）+ `source_quote`（原文 quote）+ `source_confidence`（high|medium|low）；缺来源页已标「[无来源]」未臆造。
+- [ ] 数值/单位/方法名与原文逐字一致（不取整/不换单位/不改写），每处表达改写已记 `changes`（from→to→reason）。
 - [ ] 不确定按「页号+事项」记录（页级），low/medium 结论在页面显式标注，不只写全局。
 
 ## 4. 讲稿备注
 
-- [ ] 每页备注存在，含过渡/强调点/条件限制/被问时定位四要素。
+- [ ] 每页备注存在，含过渡/强调点/条件限制/被问时定位四要素（结构化对象逐字段非空或字符串含四要素）。
 - [ ] 备注未把页面 bullets 逐条重复。
 
 ## 5. 模板与渲染
@@ -42,6 +43,8 @@
 - [ ] `status` 如实（不全写 `partial`）；`evidence` 非空且逐条可回定位。
 - [ ] `uncertainty`/`changes`/`limits` 诚实齐全，`changes` 记录 from→to→reason。
 - [ ] 产物齐全：`slides.pptx`、`deck.json`、`speaker_notes.md`、`evidence_map.json`、渲染件、`validate_report.json`。
+- [ ] `build`/`result` 子命令已产出 `result.json` 且 `check_result` 校验通过（七字段 + evidence 字段 + confidence 枚举）。
+- [ ] 渲染降级已明确：无 soffice 时 render_report `status=degraded`（exit 0）+ 提示 office_render，未把降级当失败。
 - [ ] 未覆盖原文件，源文件与旧稿保留可回退。
 
 ## 7. 红线（违反即不合格）
