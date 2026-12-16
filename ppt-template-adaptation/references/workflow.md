@@ -14,6 +14,18 @@
 3. **占位符类型**（`PP_PLACEHOLDER_TYPE` 枚举）：TITLE(1)/BODY(2)/CENTER_TITLE(3)/SUBTITLE(4)/OBJECT(7)/DATE(16)/FOOTER(15)/SLIDE_NUMBER(13) 等。
 4. **主题字体/主题色**：从模板主题读取。
 
+**占位符类型决策表（内容 → 目标占位符，写错 = 没真继承）**：
+
+| 内容 | 占位符类型 |
+|---|---|
+| 页标题 | TITLE / CENTER_TITLE |
+| 副标题 / 作者 / 单位 | SUBTITLE |
+| 正文要点 / 段落 | BODY |
+| 图表 / 表格 | OBJECT（或 PICTURE/TABLE） |
+| 页脚（来源回链/单位） | FOOTER |
+| 页码 | SLIDE_NUMBER |
+| 日期 | DATE |
+
 硬性规则：**不解析占位符就套模板 = 没继承**；「真继承」的判据是「适配后每页的 `slide.slide_layout` 属于目标模板的母版，内容写在目标占位符里」。
 
 ### A.2 版式选择映射
@@ -60,7 +72,7 @@
 
 ## D. 图表适配规则
 
-1. **等比缩放**：`新宽/原宽` 与 `新高/原高` 取 min 作为缩放比，不拉伸变形；超出容器则居中裁切。
+1. **等比缩放**：`scale = min(容器宽/原宽, 容器高/原高)` 作为缩放比，不拉伸变形；超出容器则居中裁切。
 2. **可读性**：缩放后坐标轴刻度、图例、标注仍可读；不可读则保留原图尺寸或拆页。
 3. **编号一致**：图表编号与正文引用一致；图注 `caption` + `source_ref`（图/表编号+页码）。
 4. **矢量/位图混排**：矢量可缩放无损；位图只标「原图引用」，不重绘、不猜测数据。
@@ -79,8 +91,9 @@
 ## F. 导出渲染一致（横切关注点）
 
 1. 必出真实预览：`office_render` 逐页 PNG + `office_convert` 出 PDF（或 soffice）。
-2. 逐页核对：pptx 与导出页序一致、字体替换、图片丢失、备注错位、溢出/裁切。
+2. 逐页核对：pptx 与导出页序一致、字体替换、图片丢失、项目符号、备注错位、溢出/裁切。
 3. 导出差异写进 `changes`/`limits`；渲染失败 → `partial` + `limits`「视觉检查未完成」。
+4. **render 降级（明确不误报）**：`adapt_template.py render` 无 soffice 时写 `render_report.json` `{status: degraded, degraded: true, reason}` 并 exit 0，提示改用 `office_render`+`office_convert`；仅 soffice 存在但转换失败才 exit 1（`status=failed`）。
 
 ---
 
@@ -102,7 +115,7 @@
 
 模板适配只改版式，不改内容事实；但仍须保证六类要素在适配后成立：
 
-1. **主线保留**：源稿的 问题/方法/结果/限制 页一个都不能丢；若源稿无明确主线（只是段落堆叠），先标 `uncertainty`「源稿无主线，仅做版式迁移」，不臆造主线。
+1. **主线保留**：源稿的 问题/方法/结果/限制 页一个都不能丢；若源稿无明确主线（只是段落堆叠），先标 `uncertainty`「源稿无主线，仅做版式迁移」，不臆造主线。**页内数字/单位/方法名逐字保留**——版式适配只改字号/位置/颜色/缩放，不触碰这些事实；任何触碰记为 `changes`。
 2. **页结构保留**：适配不破坏「一页一主张」；溢出优先拆页/删非必要要点/改短语，**不缩字号硬塞**；单页 ≤6 要点、标题 ≤60 字、要点 ≤96 字。
 3. **讲解备注保留**：源稿讲稿备注必须原样带入适配稿；缺失标 `uncertainty`；备注不与页面 bullets 重复（源稿若重复，记录但不改事实）。
 4. **证据回链保留**：每页页脚放证据回链「location | quote」；源稿无证据时适配稿页脚留「来源回链占位」，由上游补齐，不编造页码。
@@ -116,3 +129,14 @@
 2. **按听众取舍**：适配时若需因空间删内容，按听众画像决定删什么（导师/评审保方法与边界、同行保技术细节、普通听众删术语）；单页要点上限：导师/评审 5、同行 6、普通听众 4。
 3. **全来源**：除 title/hook 外每个内容页至少一条 `source_ref`；页脚证据回链非空。
 4. **页级不确定**：`uncertainty` 按「页号+事项」记录；low/medium 结论页面显式标「[未验证]/[OCR 不确定]」。
+
+---
+
+## J. result.json 脚本产出与校验（第二轮）
+
+`adapt_template.py adapt` 与 `adapt_template.py result` 均产出并校验 `result.json`：
+
+1. **七字段**：`case_id`（`--meta meta.json`）、`status`（success/partial/unable/refused）、`main_result`（adapted_file/template/渲染/batch_check）、`evidence`/`uncertainty`/`changes`/`limits`（来自 `--meta meta.json`）。
+2. **status 推导**：无页=unable；`validate` 有 issues（多母版/溢出）或 render 降级=partial；否则 success。
+3. **output_contract 镜像**：`meta.json` 提供 `output_contract` 时其字段名 `setdefault` 进 result.json。
+4. **check_result 校验**：七字段齐全、status/confidence 枚举、case_id 非空、evidence 逐条 claim/location/quote/confidence、uncertainty/changes 为 list、limits 为 string。
