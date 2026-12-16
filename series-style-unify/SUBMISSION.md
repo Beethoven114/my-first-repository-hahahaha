@@ -12,7 +12,7 @@
 
 本作品是一个 Skill：`series-style-unify`，由 `SKILL.md`（本体）+ `references/`（样式规范、质量自检清单、确定性校验脚本 `style_check.py`）组成。
 
-**关键流程（五步）**：① 读 `/input/case.json` + `/input/task.md`，从参考图提取样式令牌写 `style.json`（palette/font/line/icons/assets）；② 建立素材对应关系 `asset_map.json`；③ 逐张统一对象画法/图标/配色/字体，保留各图独立数据与关系；④ 用 `style_check.py` 校验全系列一致性（配色/字体/字号/线宽/素材越界即报）；⑤ 输出统一图稿 + `style.json` + `asset_map.json` + `style_report.json` + `result.json`。
+**关键流程（五步）**：① 读 `/input/case.json` + `/input/task.md`，从参考图提取样式令牌写 `style.json`（palette/font/line/icons/assets/**legend/axis/numbering/figures**）；② 建立素材对应关系 `asset_map.json`（对象→素材逐条对应）；③ 逐张统一对象画法/图标/配色/字体（同一对象同色）+ 图例/坐标/编号，保留各图独立数据与关系，逐元素记 `from→to→reason`；④ 用 `style_check.py` 校验全系列一致性（配色/字体/字号/线宽/素材越界即报，缺图报 partial）；⑤ 输出统一图稿 + `style.json` + `asset_map.json` + `style_report.json` + `result.json`（脚本已产骨架，agent 补 case_id + output_contract）。
 
 **输入**：一组图稿 + 对象说明 + 可用素材 + 参考图/样式要求。**输出**：`/app/output/result.json`（含 `case_id` 与 `output_contract` 全部字段）+ 统一图稿 + `style.json` + `asset_map.json` + `style_report.json`。
 
@@ -28,6 +28,6 @@
 - **不漂移内容**：基础 Agent 改风格带偏数据/关系；本 Skill 明确只改视觉令牌。
 
 **实际验证（本地实测，自备最小样例）**：
-- 样例（fig1 合规、fig2 用 `#00ff00`/`#333333` 越界配色、Times New Roman 字体、字号 20、线宽 3）：`style_check.py` 正确报告 fig1 无违规、fig2 四类违规（off_palette、font_family、font_size、stroke_width），全局 `pass=false`；按 style.json 修正 fig2 后即可通过。
+- 样例（fig1 合规、fig2 用 `#00ff00`/`#333333` 越界配色、Times New Roman 字体、字号 20、线宽 3）：`style_check.py` 正确报告 fig1 无违规、fig2 四类违规（off_palette、font_family、font_size、stroke_width），全局 `pass=false`；并同步产出 `result.json` 骨架（`status=partial`、evidence 逐条带越界值与定位、uncertainty 列缺图）。按 style.json 修正 fig2 后重跑即 `pass=true`、`status=success`；缺图样例正确报 `partial`。
 
 **仍会失败/限制**：位图无分层时依赖重绘，置信度降为 medium/low；参考图自身样式不统一时需裁决并记录依据。
