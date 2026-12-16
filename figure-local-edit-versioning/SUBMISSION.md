@@ -12,7 +12,7 @@
 
 本作品是一个 Skill：`figure-local-edit-versioning`，由 `SKILL.md`（本体）+ `references/`（版本工作流、质量自检清单、确定性脚本 `version_edit.py`）组成。
 
-**关键流程（六步）**：① 读 `/input/case.json` + `/input/task.md`，确认本轮底图版本与修改边界；② 按元素 id 定位目标，序列化快照保护范围；③ 只改目标元素的颜色/材质/形状属性/素材；④ 改后逐字节核对保护元素，被动即中止；⑤ 落版本 `vN/figure.svg` + `diff.json` + 更新 `versions.json`；⑥ 支持 `--base N` 回退/分叉续改。
+**关键流程（六步）**：① 读 `/input/case.json` + `/input/task.md`，确认本轮底图版本（base 显式，默认取最新）与修改边界；② 按元素 id 定位目标，精确保护范围（target/protected/其他元素三类）并序列化快照；③ 只改目标元素的颜色/材质/形状属性/素材，不捏造原图不存在细节；④ 改后逐字节核对保护元素，被动即中止（退出码 3）；⑤ 落版本 `vN/figure.svg` + `diff.json`（before/after）+ 更新 `versions.json` + `result.json` 骨架；⑥ 支持 `--base N` 回退/分叉续改，前 N 版修改完整继承。
 
 **输入**：原图/底图版本 + 目标对象 + 修改说明 + 保护范围（必要时替换素材）。**输出**：`/app/output/result.json`（含 `case_id` 与 `output_contract` 全部字段）+ `versions/vN/figure.svg` + `versions.json` + `versions/vN/diff.json`。
 
@@ -29,6 +29,6 @@
 - **可审计回退**：基础 Agent 无记录；本 Skill versions.json + diff.json 全链可查，`--base N` 可回退。
 
 **实际验证（本地实测，自备最小样例）**：
-- 样例 SVG（node1 蓝、node2 绿、edge1）：第 1 轮改 node2 为红（保护 node1/edge1/bg），第 2 轮基于 v1 改 node1 为紫（保护 node2/edge1/bg）。实测 `version_edit.py` 正确产出 v0→v1→v2 版本链——v2 中 node2 仍为红（继承 v1）、node1 为紫、edge1/bg 不变；`protected_verified=true` 两轮均通过；diff.json 记录 before/after 与 base_version=1；versions.json 完整记录链。
+- 样例 SVG（node1 蓝、node2 绿、edge1）：第 1 轮改 node2 为红（保护 node1/edge1/bg），第 2 轮基于 v1 改 node1 为紫（保护 node2/edge1/bg）。实测 `version_edit.py` 正确产出 v0→v1→v2 版本链——v2 中 node2 仍为红（继承 v1）、node1 为紫、edge1/bg 不变；`protected_verified=true` 两轮均通过；diff.json 记录 before/after 与 base_version=1；versions.json 完整记录链；并产出 `result.json`（`changes` 记 `#1f77b4→#9467bd`，evidence 定位 `id=node1 · fill`）。被动样例（target 同时被 protected）正确退出码 3 且不产出新版本；`--base 99` 正确退出码 2。
 
 **仍会失败/限制**：位图无分层时依赖视觉局部重绘，置信度降为 medium/low；保护范围未显式给出时需默认保护非目标元素并在 limits 说明。
