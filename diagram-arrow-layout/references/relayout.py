@@ -229,15 +229,65 @@ def checks(nodes, edges):
             "dangling_edges": dangling}
 
 
+def build_result(case_id, outdir, nodes, edges, ck, cycle):
+    """Build a result.json base consistent with layout.json / checks.json.
+
+    The script generates from the authoritative spec (no source image to diff),
+    so `changes` is empty here; the agent records image-vs-spec corrections and
+    layout changes into result.json.changes before final delivery.
+    """
+    evidence = []
+    uncertainty = []
+    for i, e in enumerate(edges):
+        evidence.append({
+            "claim": "边 %s→%s 类型 %s" % (e.get("from"), e.get("to"), e.get("type", "arrow")),
+            "location": "spec edges[%d]" % i,
+            "quote": json.dumps(e, ensure_ascii=False),
+            "confidence": "high",
+        })
+    if ck["dangling_edges"]:
+        for d in ck["dangling_edges"]:
+            uncertainty.append("悬空边 %s→%s：缺失节点 %s"
+                               % (d["edge"].get("from"), d["edge"].get("to"), d["missing"]))
+    if ck["duplicate_ids"]:
+        uncertainty.append("重复节点 id：%s" % ck["duplicate_ids"])
+    if cycle:
+        uncertainty.append("存在环，已按稳定顺序兜底布局（cycle_warning=true）")
+    status = "partial" if (ck["dangling_edges"] or ck["duplicate_ids"]) else "success"
+    result = {
+        "case_id": case_id,
+        "status": status,
+        "main_result": {
+            "diagram": os.path.join(outdir, "diagram.svg"),
+            "layout": os.path.join(outdir, "layout.json"),
+            "checks": {"n_nodes": len(nodes), "n_edges": len(edges),
+                       "dangling_edges": ck["dangling_edges"],
+                       "cycle_warning": cycle,
+                       "duplicate_ids": ck["duplicate_ids"]},
+            "edges": [{"from": e.get("from"), "to": e.get("to"),
+                       "type": e.get("type", "arrow"), "label": e.get("label", ""),
+                       "status": "ok"} for e in edges],
+        },
+        "evidence": evidence,
+        "uncertainty": uncertainty,
+        "changes": [],
+        "limits": "",
+    }
+    with open(os.path.join(outdir, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("spec")
     ap.add_argument("outdir")
+    ap.add_argument("--case-id", default="", help="case_id to embed in result.json (optional)")
     args = ap.parse_args()
     if not os.path.exists(args.spec):
         print("FATAL: spec not found: %s" % args.spec, file=sys.stderr)
         sys.exit(2)
-    with open(args.spec, "r", encoding="utf-8") as f:
+    with open(args.spec, "r", encoding="utf-8-sig") as f:
         spec = json.load(f)
     nodes = spec.get("nodes", [])
     edges = spec.get("edges", [])
@@ -258,10 +308,13 @@ def main():
     with open(os.path.join(args.outdir, "checks.json"), "w", encoding="utf-8") as f:
         json.dump(ck, f, ensure_ascii=False, indent=2)
 
+    result = build_result(args.case_id, args.outdir, nodes, edges, ck, cycle)
     print(json.dumps({"output": os.path.join(args.outdir, "diagram.svg"),
+                      "result": os.path.join(args.outdir, "result.json"),
                       "n_nodes": len(nodes), "n_edges": len(edges),
                       "dangling": len(ck["dangling_edges"]),
-                      "cycle_warning": cycle}, ensure_ascii=False, indent=2))
+                      "cycle_warning": cycle,
+                      "status": result["status"]}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
