@@ -27,6 +27,8 @@
 ### A.3 术语符号一致性
 
 - 方法名/指标/缩写与论文一致；缩写首次出现给全称；数值/单位逐字照抄（不取整、不换单位）。
+- **改写只改表达不改事实**：删从句/连词/修饰、长句拆短语可以，改数字/单位/方法名/结论表述不行；每处表达改写记 `changes`（from→to→reason）。
+- 一致性核对：数字逐字照抄有效位（4.2、2.10，不写「约 4」）；单位原大小写（mg/L、°C，不换单位、不丢 ±/°C）；方法名/术语与论文一致；结论表述保留限定语（范围/条件/置信度）。交付前逐页与原文逐字比对。
 
 ---
 
@@ -91,9 +93,12 @@
       "role": "title|problem|method|result|limitation|conclusion|backup",
       "title": "页标题",
       "claim": "一句话主张（内容页必需）",
+      "source_ref": "论文图 3 · 第 5 页",          // 内容页必需：页码/图表/章节
+      "source_quote": "2.10",                        // 内容页必需：原文简短 quote
+      "source_confidence": "high",                   // 内容页必需：high|medium|low
       "bullets": ["支撑要点"],
       "figures": [{"path": "figs/fig3.png", "caption": "Fig 3 …", "source_ref": "论文图 3 · 第 5 页"}],
-      "speaker_note": "讲稿备注",
+      "speaker_note": {"transition": "…", "emphasis": "…", "conditions": "…", "followup": "…"},
       "evidence": [{"claim": "…", "location": "第 X 页 · 表 1", "quote": "…", "confidence": "high"}]
     }
   ]
@@ -122,6 +127,7 @@
 1. 必出真实预览：`office_render` 逐页 PNG + `office_convert` 出 PDF（或 soffice）。
 2. 逐页核对：溢出/裁切、图表变形、字体替换、页序一致、编辑后全册未变样。
 3. 渲染失败 → `partial` + `limits`「视觉检查未完成」，保留 pptx 与脚本校验。
+4. **render 降级（明确不误报）**：`build_deck.py render` 无 soffice 时写 `render_report.json` `{status: degraded, degraded: true, reason}` 并 exit 0，提示改用 `office_render`+`office_convert`；仅 soffice 存在但转换失败才 exit 1（`status=failed`）。
 
 ---
 
@@ -159,7 +165,7 @@
 4. 保留优先级：主结论 > 方法 > 问题 > 限制 > 支撑细节；同 role 内按论文强调程度排序。
 5. 固定页数下溢出**不靠拆页**，按「删次要要点 → 改短语 → 移备注」处置；仍放不下标 `partial`，禁止缩字号硬塞。
 
-**全来源与页级不确定**：除 title/hook 外每个内容页至少一条 `source_ref`；`uncertainty` 按「页号+事项」记录；low/medium 结论页面显式标「[未验证]/[OCR 不确定]/[材料冲突]」。
+**全来源与页级不确定**：除 title/hook/backup 外每个内容页**三字段齐备** `source_ref`（页码/图表/章节）+ `source_quote`（原文 quote）+ `source_confidence`（high|medium|low），脚本缺一判失败；缺来源页标「[无来源]」不臆造。`uncertainty` 按「页号+事项」记录；low/medium 结论页面显式标「[未验证]/[OCR 不确定]/[材料冲突]」。
 
 ---
 
@@ -171,6 +177,8 @@
 3. **条件/限制**：结论成立前提、数据范围、caveat。
 4. **被问时**：去看论文哪页/哪图/哪个补充材料。
 
+**结构化形式（脚本逐字段校验）**：`speaker_note` 可用对象 `{"transition","emphasis","conditions","followup"}`，脚本 `validate` 逐字段查非空，缺一判失败；字符串形式脚本检测「是否等于 bullets 拼接（重复页面）」。
+
 ---
 
 ## J. 模板约束（生成与编辑都适用）
@@ -179,3 +187,15 @@
 2. 字号层级默认：标题 28 / 主张 20 / 正文 18 / 图注 12 / 页脚 9；主题色与强调色取自模板。
 3. 长标题截断到主张句或分两级；多图并排等比缩放（坐标轴/图例可读）；大表只上关键行并注明「完整表见论文」。
 4. 编辑只改当前页/字段，不直接改母版；改后重开校验全册未变。
+
+---
+
+## K. result.json 脚本产出与校验（第二轮）
+
+`build_deck.py build` 与 `build_deck.py result` 均产出并校验 `result.json`：
+
+1. **七字段**：`case_id`（deck/meta）、`status`（success/partial/unable/refused）、`main_result`（deck_file/outline/render/render_check）、`evidence`（逐页聚合，无 evidence 由 source_ref 三字段合成）、`uncertainty`/`changes`/`limits`（deck.meta 或 `--meta meta.json`）。
+2. **status 推导**：无页=unable；`validate` 有 issues 或 render 降级=partial；否则 success。
+3. **output_contract 镜像**：deck.meta/meta.json 提供 `output_contract` 时其字段名 `setdefault` 进 result.json。
+4. **check_result 校验**：七字段齐全、status/confidence 枚举、case_id 非空、evidence 逐条 claim/location/quote/confidence、uncertainty/changes 为 list、limits 为 string。
+5. `edit` 只出 `change_log` + 新版本 deck，之后须重跑 `build`/`result` 再生成 pptx + result.json。
