@@ -69,8 +69,8 @@ description: "当用户需要把已有学术演示稿适配到新模板/母版�
 ### 第 2 步 — 模板套用（真实继承）
 
 1. 把源稿每页内容写入模板**对应的版式**：标题页 → Title Slide 版式；分节 → Section Header；内容页 → Title and Content / Two Content。
-2. 内容写入**占位符**（标题占位符、正文占位符、页脚占位符），不是新建文本框覆盖；占位符缺失时才用文本框兜底并记录。
-3. 保留主题字体与主题色：文字字号/颜色继承模板主题，不被源稿旧样式覆盖。
+2. 内容写入**占位符**（标题占位符、正文占位符、页脚占位符），不是新建文本框覆盖；占位符缺失时才用文本框兜底并记录。占位符类型决策表（`PP_PLACEHOLDER_TYPE`）：页标题→TITLE/CENTER_TITLE，副标题/作者→SUBTITLE，正文要点→BODY，图表→OBJECT，页脚→FOOTER，页码→SLIDE_NUMBER，日期→DATE；写错类型即「没真继承」（详见 `references/workflow.md` A.1）。
+3. 保留主题字体与主题色：文字字号/颜色继承模板主题，不被源稿旧样式覆盖；**页内数字/单位/方法名逐字保留，版式适配不改写这些事实**，任何版式改动记 `changes`。
 4. 页脚/页码/日期占位符按模板规则填充，整册一致。
 5. **讲稿备注原样带入**：源稿备注逐页带入适配稿，缺失标 `uncertainty`；**每页页脚放证据回链**「location | quote」，源稿无证据则留占位由上游补齐，不编造页码（规则见 `references/workflow.md` H）。
 
@@ -86,17 +86,17 @@ description: "当用户需要把已有学术演示稿适配到新模板/母版�
 
 1. **字体**：中英文搭配（中文宋体/雅黑 + 西文 Times/Arial 按模板），声明字体避免回退；缺失字体改用可用字体并记 `limits`。
 2. **颜色**：主题色与强调色取自模板；正文/标题对比度足够；强调色不滥用。
-3. **图表**：按容器等比缩放（不拉伸变形）或裁切，保留坐标轴/图例；图表编号与正文引用一致；矢量图与位图混排统一处理；位图只标「原图引用」。
+3. **图表**：按容器等比缩放（`scale = min(容器宽/原宽, 容器高/原高)`，不拉伸变形）或居中裁切，保留坐标轴/图例可读（缩放后仍不可读则保留原尺寸或拆页）；图表编号与正文引用一致；矢量图与位图混排统一处理；位图只标「原图引用」。
 
 ### 第 5 步 — 批量一致性与导出渲染
 
 1. **批量一致性**：整册统一页脚/页码/标题位置/留白/字号层级/配色；用脚本校验「所有页共享同一母版 + 字体颜色一致」。
-2. **导出渲染一致**：产出真实 PDF/PNG 预览（`office_render`/`office_convert` 或 soffice），逐页核对：pptx 与导出页序一致、字体替换、图片丢失、备注错位、溢出/裁切。导出差异写进 `changes`/`limits`。
-3. 渲染失败 → `partial` + `limits`「视觉检查未完成」。
+2. **导出渲染一致**：产出真实 PDF/PNG 预览（`office_render`/`office_convert` 或 soffice），逐页核对：pptx 与导出页序一致、字体替换、图片丢失、项目符号、备注错位、溢出/裁切。导出差异写进 `changes`/`limits`。
+3. 渲染失败 → `partial` + `limits`「视觉检查未完成」；无 soffice 时 `adapt_template.py render` 降级 render_report `status=degraded`（exit 0）并提示 office_render，不误报失败。
 
 ### 第 6 步 — 写 result.json 与产物
 
-按第 5 节模板写 result.json；`changes` 记录每处版式改动（字号/位置/颜色/图表缩放/占位符映射）；`uncertainty` 记录无法判断的版式问题；产物齐全。
+按第 5 节模板写 result.json；`changes` 记录每处版式改动（字号/位置/颜色/图表缩放/占位符映射）；`uncertainty` 记录无法判断的版式问题；`adapt`/`result` 子命令**产出并校验 `result.json`**（case_id/status/main_result/evidence/uncertainty/changes/limits 七字段 + `output_contract` 镜像），校验失败列 issues；产物齐全。
 
 ---
 
@@ -154,6 +154,9 @@ description: "当用户需要把已有学术演示稿适配到新模板/母版�
 | 批量不一致 | 只有前几页套了新模板 | 脚本校验母版/字体/颜色一致性，未套页重做。 |
 | 导出与 pptx 不一致 | 字体替换/图片丢失/备注错位 | 逐页核对并记录差异，必要时重渲染。 |
 | 渲染工具不可用 | office_render/soffice 均失败 | 保留 pptx 与脚本校验，`partial` + `limits`「视觉检查未完成」。 |
+| 占位符类型写错 | 标题写进 BODY、正文写进 TITLE | 回模板按 `PP_PLACEHOLDER_TYPE` 决策表重写；仍无对应占位符才用文本框兜底并记录。 |
+| 数字/单位/方法名被改动 | 适配稿页内事实与源稿不符 | 版式适配不触碰事实，以源稿为准还原，`changes` 记录；无法确认标 `uncertainty`。 |
+| 渲染降级（无 soffice） | render 子命令 status=degraded | 走 office_render/office_convert 出预览；仍无预览 `partial` + `limits`。 |
 
 任何失败都写清**原因 + 可人工接管的位置**；宁可 `partial` 也不硬凑 `success`，不覆盖源稿与模板（另存 `adapted.pptx`）。
 
@@ -213,9 +216,10 @@ description: "当用户需要把已有学术演示稿适配到新模板/母版�
 `references/adapt_template.py` 为确定性参考实现，支持模板套用、溢出/批量一致性校验、渲染：
 
 ```bash
-python adapt_template.py adapt    --template t.pptx --source s.pptx --out o.pptx [--policy policy.json] [--outdir dir]
+python adapt_template.py adapt    --template t.pptx --source s.pptx --out o.pptx [--policy policy.json] [--meta meta.json] [--outdir dir]  # 套用+校验+渲染清单+result.json
 python adapt_template.py validate --pptx o.pptx --template t.pptx [--outdir dir]     # 母版继承/溢出/字体一致性
-python adapt_template.py render   --pptx o.pptx [--outdir dir]                       # soffice 出 PDF
+python adapt_template.py render   --pptx o.pptx [--outdir dir]                       # soffice 出 PDF；无 soffice 降级 render_report=degraded（exit 0）
+python adapt_template.py result   --pptx o.pptx --template t.pptx --result result.json [--render render_report.json] [--meta meta.json]  # 组装并校验 result.json
 ```
 
-`policy.json` 字体/颜色策略与校验细节见 `references/workflow.md`。
+`--meta meta.json` 可带 `case_id`/`evidence`/`uncertainty`/`changes`/`limits`/`output_contract`；`adapt`/`result` 产出 `result.json` 并经 `check_result` 校验（七字段 + evidence 字段 + confidence 枚举）。`policy.json` 字体/颜色策略与校验细节见 `references/workflow.md`。
