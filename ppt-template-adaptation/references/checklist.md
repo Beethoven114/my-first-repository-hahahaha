@@ -9,8 +9,8 @@
 
 ## 2. 模板套用（真继承）
 
-- [ ] 内容写入目标**占位符**（非文本框覆盖），版式按角色选择（标题→Title Slide，内容→Title and Content…）。
-- [ ] 主题字体/主题色保留；占位符缺失已用文本框兜底并记录。
+- [ ] 内容写入目标**占位符**（非文本框覆盖），版式按角色选择（标题→Title Slide，内容→Title and Content…），占位符类型按决策表（标题→TITLE、正文→BODY、图表→OBJECT、页脚→FOOTER、页码→SLIDE_NUMBER）。
+- [ ] 主题字体/主题色保留；占位符缺失已用文本框兜底并记录；页内数字/单位/方法名逐字保留，未因版式适配改动。
 - [ ] 适配后每页 `slide_layout` 属于目标模板母版（可查）。
 - [ ] 源稿主线四要素（问题/方法/结果/限制）页未丢；无主线已标 `uncertainty`。
 - [ ] 源稿讲稿备注原样带入，缺失已标 `uncertainty`；每页页脚有证据回链（或「来源回链占位」，未编造页码）。
@@ -36,14 +36,15 @@
 
 ## 6. 导出渲染一致
 
-- [ ] 已产出**真实渲染 PDF/PNG 预览**，pptx 与导出一致（页序/字体/图片/备注/溢出）。
-- [ ] 导出差异写进 `changes`/`limits`；渲染失败标 `partial` + `limits`。
+- [ ] 已产出**真实渲染 PDF/PNG 预览**，pptx 与导出一致（页序/字体/图片/项目符号/备注/溢出）。
+- [ ] 导出差异写进 `changes`/`limits`；渲染失败标 `partial` + `limits`；无 soffice 时 render 降级 render_report `status=degraded`（exit 0）已记录。
 
 ## 7. result.json
 
 - [ ] `result.json` 含 `case_id` 与 `output_contract` 全部字段。
 - [ ] `status` 如实；`changes` 记录每处版式改动（from→to→reason）。
 - [ ] `uncertainty`/`limits` 诚实齐全。
+- [ ] `adapt`/`result` 子命令已产出 `result.json` 且 `check_result` 校验通过（七字段 + evidence 字段 + confidence 枚举）。
 - [ ] 未覆盖源稿与模板（另存 `adapted.pptx`）。
 
 ## 8. 红线（违反即不合格）
