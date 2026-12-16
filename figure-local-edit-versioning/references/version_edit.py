@@ -68,7 +68,7 @@ def find_by_id(root, el_id):
 def load_versions(versions_dir):
     path = os.path.join(versions_dir, "versions.json")
     if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
     return {"versions": []}
 
@@ -79,12 +79,60 @@ def save_versions(versions_dir, data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
+def build_result(case_id, versions_dir, new_n, base_n, target_id, diff, protected, note):
+    """Build a result.json base consistent with versions.json / diff.json.
+
+    The agent completes `case_id` + `output_contract` fields before final
+    delivery to /app/output/result.json. `changes` records from->to->reason.
+    """
+    evidence = []
+    changes = []
+    for attr, after_val in diff["after"].items():
+        before_val = diff["before"].get(attr)
+        evidence.append({
+            "claim": "元素 %s 的 %s 由 %s 改为 %s" % (target_id, attr, before_val, after_val),
+            "location": "figure.svg id=%s · %s" % (target_id, attr),
+            "quote": str(after_val),
+            "confidence": "high",
+        })
+        changes.append({"from": before_val, "to": after_val, "reason": note})
+    if diff.get("asset"):
+        a = diff["asset"]
+        evidence.append({
+            "claim": "元素 %s 的素材由 %s 替换为 %s" % (target_id, a.get("before"), a.get("after")),
+            "location": "figure.svg id=%s · href" % target_id,
+            "quote": a.get("after"),
+            "confidence": "high",
+        })
+        changes.append({"from": a.get("before"), "to": a.get("after"), "reason": note})
+    result = {
+        "case_id": case_id,
+        "status": "success",
+        "main_result": {
+            "version": new_n,
+            "base_version": base_n,
+            "figure": "v%d/figure.svg" % new_n,
+            "diff": diff,
+            "protected": protected,
+            "protected_verified": True,
+        },
+        "evidence": evidence,
+        "uncertainty": [],
+        "changes": changes,
+        "limits": "",
+    }
+    with open(os.path.join(versions_dir, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("base_svg")
     ap.add_argument("edit_json")
     ap.add_argument("versions_dir")
     ap.add_argument("--base", type=int, default=None)
+    ap.add_argument("--case-id", default="", help="case_id to embed in result.json (optional)")
     args = ap.parse_args()
 
     if not os.path.exists(args.base_svg):
@@ -93,7 +141,7 @@ def main():
     if not os.path.exists(args.edit_json):
         print("FATAL: edit json not found: %s" % args.edit_json, file=sys.stderr)
         sys.exit(2)
-    with open(args.edit_json, "r", encoding="utf-8") as f:
+    with open(args.edit_json, "r", encoding="utf-8-sig") as f:
         spec = json.load(f)
 
     vs = load_versions(args.versions_dir)
@@ -180,9 +228,13 @@ def main():
                            "changes": diff})
     save_versions(args.versions_dir, vs)
 
+    result = build_result(args.case_id, args.versions_dir, new_n, base_n,
+                          target_id, diff, protected, spec.get("note", ""))
     print(json.dumps({"version": new_n, "base": base_n, "target": target_id,
                       "protected_verified": True,
-                      "file": out_file}, ensure_ascii=False, indent=2))
+                      "file": out_file,
+                      "result": os.path.join(args.versions_dir, "result.json"),
+                      "status": result["status"]}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
