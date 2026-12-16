@@ -120,15 +120,61 @@ def check_figure(fig, style):
     return violations
 
 
+def build_result(case_id, outdir, report):
+    """Build a result.json base consistent with style_report.json.
+
+    The script only checks (never edits), so `changes` is empty. The agent
+    completes `case_id` + `output_contract` fields and the style.json /
+    asset_map.json paths before final delivery to /app/output/result.json.
+    """
+    evidence = []
+    uncertainty = []
+    n_violating = 0
+    for f in report["figures"]:
+        if f.get("error"):
+            uncertainty.append("图稿 %s 缺失，无法校验" % f["path"])
+            n_violating += 1
+            continue
+        if f.get("violations"):
+            n_violating += 1
+        for v in f.get("violations", []):
+            vals = ", ".join(str(x) for x in v.get("values", []))
+            evidence.append({
+                "claim": "%s 违反样式规则 %s" % (f["path"], v["type"]),
+                "location": "%s" % f["path"],
+                "quote": vals,
+                "confidence": "high",
+            })
+    status = "success" if report["pass"] else "partial"
+    result = {
+        "case_id": case_id,
+        "status": status,
+        "main_result": {
+            "style_report": os.path.join(outdir, "style_report.json"),
+            "figures": [f["path"] for f in report["figures"]],
+            "consistency_pass": report["pass"],
+            "n_violating": n_violating,
+        },
+        "evidence": evidence,
+        "uncertainty": uncertainty,
+        "changes": [],
+        "limits": "" if report["pass"] else "存在越界样式项，需回到统一步骤修正后重跑 style_check",
+    }
+    with open(os.path.join(outdir, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("manifest")
     ap.add_argument("outdir")
+    ap.add_argument("--case-id", default="", help="case_id to embed in result.json (optional)")
     args = ap.parse_args()
     if not os.path.exists(args.manifest):
         print("FATAL: manifest not found: %s" % args.manifest, file=sys.stderr)
         sys.exit(2)
-    with open(args.manifest, "r", encoding="utf-8") as f:
+    with open(args.manifest, "r", encoding="utf-8-sig") as f:
         mf = json.load(f)
     style = mf.get("style", {})
     figures = mf.get("figures", [])
@@ -155,9 +201,12 @@ def main():
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
 
-    n_bad = sum(1 for f in report["figures"] if f.get("violations"))
-    print(json.dumps({"report": out, "n_figures": len(figures),
-                      "n_violating": n_bad, "pass": report["pass"]},
+    n_bad = sum(1 for f in report["figures"] if f.get("violations") or f.get("error"))
+    result = build_result(args.case_id, args.outdir, report)
+    print(json.dumps({"report": out, "result": os.path.join(args.outdir, "result.json"),
+                      "n_figures": len(figures),
+                      "n_violating": n_bad, "pass": report["pass"],
+                      "status": result["status"]},
                      ensure_ascii=False, indent=2))
 
 
