@@ -54,9 +54,12 @@
 | `1.2e-3` | 0.0012 | 原串 |
 | `12.5 mg/L` | value=12.5, unit=mg/L | 原串 |
 | `3–5` | range_min=3, range_max=5 | 原串 |
-| `12.3 ± 1.2` | mean=12.3, sd=1.2 | 原串 |
-| `12.3 (SD 1.2)` | mean=12.3, sd=1.2 | 原串 |
-| `median [IQR]` | median + [q1, q3] | 原串 |
+| `12.3 ± 1.2` | summary_type=mean_sd, mean=12.3, sd=1.2 | 原串 |
+| `12.3 (SD 1.2)` | summary_type=mean_sd, mean=12.3, sd=1.2 | 原串 |
+| `median 8 [IQR 6–10]` | summary_type=median_iqr, median=8, q1=6, q3=10 | 原串 |
+| `median [IQR]` | summary_type=median_iqr, median + [q1, q3] | 原串 |
+| `45 (12.5%)` | summary_type=n_pct, n=45, pct=12.5 | 原串 |
+| `45/360 (12.5%)` | summary_type=n_pct, n=45, N=360, pct=12.5 | 原串 |
 | `45%` | percentage=45（口径记入报告） | 原串 |
 | `-999`/`-9999`/`NA`/`N/A`/`null`/`None` | 录入缺失 | 原串 |
 | `<0.1`/`≤0.01`/`<LOD`/`<LOQ` | 低于检出限（保留阈值） | 原串 |
@@ -167,3 +170,35 @@
 每个字段输出：`field`、`dtype`、`total`、`missing`、`not_detected`、`below_lod`、`missing_rate`、`outliers_kept`、`outliers_removed`、`outliers_capped`、`unit_converted`、`notes`。全表汇总另列：`rows_before`、`rows_after`、`duplicate_groups`、`duplicate_rows_removed`、`unit_conversions_total`。
 
 **一致性自检**：报告每个计数都从 `cleaned.csv` 重算，用脚本（`clean.py` 的 `--check` 模式）比对，不一致即修正；禁止手写模糊数字。
+
+---
+
+## I. 已发表汇总表转录件解析（mean±SD / median[IQR] / n(%)）
+
+已发表汇总表转录件是「每行一个指标/分组、结果列为汇总统计量」的转录数据。解析规则：
+
+1. 逐单元格判定 `summary_type`，**只判定不重写**：原串保留，语义拆进 `summary_components.csv`（`mean/sd`、`median/q1/q3`、`n/N/pct` 各自成列）。
+2. `mean±SD` 暗示近似正态/对称分布；`median[IQR]` 暗示偏态/非正态；`n(%)` 是计数/比例。**这些类型决定下游统计假设与图表选型，不据此补算总体统计量。**
+3. 编码/存储故障先于解析修复：`Â±`→`±` 之后再拆 mean/sd，否则 `12.3 Â± 1.2` 拆不出。
+4. 易错：`<0.1` 是「低于检出限」不是 `0.1`；`±5%` 无前置数值不是 mean±SD，保留原串标 `uncertainty`；`n(%)` 的 `%` 与「百分数指标」区分（前者是计数占比，后者本身就是百分数）。
+5. 一个字段混多种 `summary_type` 时：逐单元格分别记，字段级报告按类型计数（`summary_mean_sd`/`summary_median_iqr`/`summary_n_pct`），不强行统一。
+
+---
+
+## J. 四类下游依赖记录（统计假设 / 图表选择 / 数据库字段 / 代码运行）
+
+| 类别 | 清洗阶段做什么 | 记录到哪 |
+|---|---|---|
+| 统计假设 | 记 `summary_type` + 样本量 n + 缺失/未检测/低于检出限条数；不补算总体统计量 | rules.json `fields.<col>.summary_type`、report 计数 |
+| 图表选择 | 记变量角色（连续/有序/分类/比例/计数）与 `summary_type`；mean±SD→误差棒图，median[IQR]→箱线图，n(%)→柱状/构成图 | rules.json `fields.<col>.role` |
+| 数据库字段 | 记源字段名↔展示列名映射、字段类型（INT/REAL/TEXT/DATE/编码型）、主键/外键；编码型不当数值 | rules.json `db_fields` |
+| 代码运行 | `clean.py` 确定性执行；记版本/输入哈希/输出哈希/退出码/顺序；`--check` 重算比对 | run.log、`python clean.py --check` |
+
+---
+
+## K. 清洗工单逐条执行与逐指标 unit/QC
+
+1. **工单来源**：`case.json`/字典的 `workorder` 字段是显式步骤清单（如 `["fix_encoding","classify_missing","classify_summary","flag_outliers","dedupe","convert_units","build_report"]`）。
+2. **逐条执行**：按工单顺序依次执行；每步完成写日志 `workorder step <name> done (计数)`；工单未列的步骤按默认顺序补在末尾；工单与默认顺序冲突时**以工单为准并记录差异**。
+3. **逐指标 unit/QC**：`fields.<col>.unit`（目标单位）+ `unit_aliases`（换算别名）+ `physical_range`（物理上下限）+ `rounding`（有效位）。每个指标的换算因子、QC 范围在执行前从字典读入，执行中不临时改；改了走 `change_log`。
+4. **规则外置可复跑**：字典/工单是唯一规则来源，脚本不内置「这个指标该是什么单位/范围」的假设；换一份字典即可复跑同一流程。
