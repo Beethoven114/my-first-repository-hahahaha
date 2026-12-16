@@ -20,7 +20,7 @@
 ```
 
 **硬性规则**：
-1. `input.version` 必须等于「上一步 `result.version`」，等于即「口径连续」；不等于即「漂移」，必须标出并定位。
+1. `input.version` 必须等于「上一步 `result.version`」，等于即「口径连续」；不等于即「漂移」，必须标出并定位。多依赖的步骤用 `input.deps[]`（`[{artifact, version}, ...]`）显式声明每个依赖 artifact 的版本。
 2. `rules` 在执行**前**写死（清洗阈值、统计方法、聚合层级、误差表示），执行中不改；改了就走 `changes` 记录。
 3. `result` 记录产物路径 + 内容哈希（版本）+ 关键计数（行数、标志条数、字段数）。
 4. `status` 三态：`success`（正常）、`degraded`（降级完成，如无 scipy 只报描述统计）、`failed`（失败，记 error）。
@@ -63,20 +63,24 @@
 
 ## C. 端到端一致性核对
 
-1. **数字回填核对**：报告每个数字从 `cleaned.csv`（数据）与 `statistics.json`（计算）重算，逐条比对；不一致立即修正报告。
-2. **版本漂移核对**：逐条比对「每步 input.version」与「上一步 result.version」；不一致标出漂移区间（哪两步之间断了），不静默忽略。
-3. **结论回定位**：报告数字 → 统计量（statistics.json 条目）→ 数据行（cleaned.csv 行号/列名），两级证据链。
+1. **数字回填核对（全量，非抽样）**：报告里**每个字段的每个指标**（n/missing/mean/std/median/min/q1/q3/max）都从 `cleaned.csv` 重算，与 `statistics.json` 逐条比对；不一致立即修正报告。`consistency.n_fields_checked` 记录核对的字段数，未核对的字段要说明原因。
+2. **每步版本链**：每步 `input` 显式声明依赖的 artifact（`artifact` + `deps[]`，各带 version）；`input.version` 必须等于「生产该 artifact 的那步 `result.version`」。
+3. **端到端漂移定位**：由 `produced` 映射（artifact 名 → 生产步 + 版本）反向定位——某步声明的依赖版本 ≠ 生产步实际产出版本 → 标出 `{step, depends_on, producer, declared_version, producer_version}`，精确到「哪一步的哪个依赖断了」，不静默忽略。
+4. **结论回定位**：报告数字 → 统计量（statistics.json 条目）→ 数据行（cleaned.csv 行号/列名），两级证据链。
 
 输出 `consistency.json`：
 
 ```json
 {
   "report_matches_data": true,
-  "checks": [{"check": "report_mean == cleaned_table_mean", "field": "col",
-              "report_value": 1.2, "recomputed_value": 1.2, "match": true}],
-  "drift": []
+  "n_fields_checked": 4,
+  "checks": [{"field": "col", "check": "mean", "report_value": 1.2, "recomputed_value": 1.2, "match": true}],
+  "drift": [{"step": "6_report", "depends_on": "statistics.json", "producer": "4_stats",
+             "declared_version": "<hash>", "producer_version": "<hash>"}]
 }
 ```
+
+`report_matches_data=true` 表示「报告 == 数据 == 统计」全字段一致；`drift=[]` 表示版本链连续。
 
 ---
 
@@ -88,7 +92,7 @@
 python pipeline.py --input table.csv [--group col] [--value col] [--out out_dir]
 ```
 
-产出：`ledger.json`（六步入账）、`consistency.json`（数字回填核对 + 版本漂移核对）、`artifacts/`（raw_snapshot / field_map / cleaned / statistics / plots / report / change_log）。内置降级：无 matplotlib 用纯 SVG；无 scipy 只报分组描述统计并如实标注。每一步的 `input.version` 与上一步 `result.version` 对齐，漂移会显式出现在 `consistency.drift`。
+产出：`ledger.json`（六步入账）、`consistency.json`（数字回填核对 + 版本漂移核对 + 口径锁定核对）、`artifacts/`（caliber / raw_snapshot / field_map / cleaned / statistics / plots / report / change_log）。`artifacts/caliber.json` 是**统计口径锁定**产物：第 1 步即冻结 `{输入文件与哈希、group/value 列、数值比例阈值、缺失/异常/去重规则、分组检验方法、图型、报告同源来源、seed}`，每步账本条目都引用同一 `caliber_version`；运行结束时重哈希 `caliber.json`，一旦中途被改写，`consistency.caliber_locked=false` 且 `consistency.drift` 会定位到 `caliber_lock`。内置降级：无 matplotlib 用纯 SVG；无 scipy 只报分组描述统计并如实标注。每一步的 `input.version` 与上一步 `result.version` 对齐，漂移会显式出现在 `consistency.drift`。
 
 ---
 
