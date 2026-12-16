@@ -31,4 +31,4 @@
 - **渲染一致性**：基础 Agent 交付后版面崩坏无预警；本 Skill 强制产出真实 PDF/PNG 预览并逐页核对，失败如实标 `partial` 而非假装完成。
 - **可复跑**：`build_deck.py` 为确定性实现（固定版式/字号/配色），可复跑出同一版式，输出 `validate_report.json` 与 `render_manifest.json` 供他人独立复核。
 
-**验证方式**：`references/build_deck.py` 已本地实测通过（生成 5 页 pptx、校验主线覆盖、输出渲染清单），详见脚本 `build`/`validate`/`render` 三个子命令。
+**验证方式**：`references/build_deck.py` 已本地实测通过（生成 pptx、校验主线覆盖 + 页级 source_ref/quote/confidence + 备注四要素、输出渲染清单），`build`/`result` 产出并校验 result.json（七字段 + evidence 字段 + confidence 枚举），`render` 无 soffice 时降级 render_report `status=degraded`（exit 0）并提示 office_render；详见脚本 `build`/`validate`/`render`/`result` 四个子命令。
