@@ -35,6 +35,7 @@ conn.row_factory = sqlite3.Row
 3. 行数：`SELECT COUNT(*) FROM <表>`。
 4. 外键：`PRAGMA foreign_key_list(<表>)` → from/table/to。
 5. **候选关联键（关键）**：很多库不声明外键约束，不能只看 FK。用「跨表同名字段」补全：某字段名（尤其 `*_id`/`*_key`/`*_code`）出现在 ≥2 张表 → 列为候选关联键，**仍需人工/字典确认语义**（同名 ≠ 必然关联）。
+6. **候选唯一键与基数方向（防一对多累计）**：对每列统计 `COUNT(DISTINCT <col>)` 与 `NULL` 数；`distinct == 行数` 的列记为**候选唯一键**。对每个候选关联键，标出每张表在该列上是 `unique`（"1" 侧）还是 `duplicated`（"多"侧）——JOIN 时「1 侧」是聚合锚点，「多侧」必须 `GROUP BY` 聚合，否则行数按多侧读数重复累计。`schema.json` 里落到 `candidate_keys`、`column_stats`、`suggested_join_keys[].cardinality`。
 
 ---
 
@@ -104,4 +105,4 @@ conn.row_factory = sqlite3.Row
 python query_db.py --db data.db [--query "SQL"] [--queries queries.json] [--out out_dir]
 ```
 
-产出：`schema.json`（表/字段/主键/行数/外键/候选关联键）、`query_log.json`（每条 SQL + 状态 + 列 + 行数 + 结果产物）、`failed_queries.json`、`results/*.csv`、`run.log`。全程只读（`mode=ro`），失败查询不中断整体执行，统一进 `failed_queries`。
+产出：`schema.json`（表/字段/主键/行数/外键/候选关联键 + `candidate_keys` 唯一键 + `column_stats` 各列 null/distinct + `suggested_join_keys[].cardinality` 一侧/多侧方向）、`query_log.json`（每条 SQL + 状态 + 列 + 行数 + 结果产物）、`failed_queries.json`、`results/*.csv`、`run.log`。全程只读（`mode=ro`），失败查询不中断整体执行，统一进 `failed_queries`；`--queries` 文件按 UTF-8（含 BOM）安全读取。
